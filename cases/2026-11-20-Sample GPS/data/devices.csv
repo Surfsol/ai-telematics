@@ -1,0 +1,5 @@
+unit_id,plate,device_id,firmware,account_id,status,last_seen_utc,notes
+1842,BRA2E19,DEV-4418,4.2.1,acct_norte_staging,installed,2026-11-16T12:28:05Z,Installed. Norte Logistica depot, Sao Paulo.
+1841,BRA2E18,DEV-4417,4.2.1,acct_norte,installed,2026-11-16T12:28:05Z,Installed. Norte Logistica depot, Sao Paulo.
+1839,BRA2E15,DEV-4402,4.1.9,acct_norte,installed,2026-11-16T12:27:40Z,Installed. Norte Logistica depot, Sao Paulo.
+,SPA-014,DEV-4419,4.2.1,,in_stock,,Spare. Warehouse shelf. Not installed. Not powered.

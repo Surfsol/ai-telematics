@@ -1,0 +1,53 @@
+# Device trace DEV-4417, installed in unit 1841. Clock is UTC.
+2026-11-16T10:55:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.56100 lon=-46.65500
+2026-11-16T10:55:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T10:56:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.55990 lon=-46.66040
+2026-11-16T10:56:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T10:57:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.55880 lon=-46.66580
+2026-11-16T10:57:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T10:58:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.55770 lon=-46.67120
+2026-11-16T10:58:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T10:59:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.55660 lon=-46.67660
+2026-11-16T10:59:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:00:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.55550 lon=-46.68200
+2026-11-16T11:00:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:01:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.55440 lon=-46.68740
+2026-11-16T11:01:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:02:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.55330 lon=-46.69280
+2026-11-16T11:02:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:03:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.55220 lon=-46.69820
+2026-11-16T11:03:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:04:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.55110 lon=-46.70360
+2026-11-16T11:04:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:05:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.55000 lon=-46.70900
+2026-11-16T11:05:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:06:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.54890 lon=-46.71440
+2026-11-16T11:06:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:07:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.54780 lon=-46.71980
+2026-11-16T11:07:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:08:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.54670 lon=-46.72520
+2026-11-16T11:08:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:09:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.54560 lon=-46.73060
+2026-11-16T11:09:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:10:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.54450 lon=-46.73600
+2026-11-16T11:10:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:11:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.54340 lon=-46.74140
+2026-11-16T11:11:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:12:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.54230 lon=-46.74680
+2026-11-16T11:12:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:13:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.54120 lon=-46.75220
+2026-11-16T11:13:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:14:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.54010 lon=-46.75760
+2026-11-16T11:14:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:15:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.53900 lon=-46.76300
+2026-11-16T11:15:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:20:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.53350 lon=-46.79000
+2026-11-16T11:20:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:30:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.52250 lon=-46.84400
+2026-11-16T11:30:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T11:45:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.50600 lon=-46.92500
+2026-11-16T11:45:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T12:00:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.48950 lon=-47.00600
+2026-11-16T12:00:05Z uplink POST /v1/ingest result=202 account=acct_norte
+2026-11-16T12:28:05Z gps sats=12 rssi=-71 ignition=on fix=valid lat=-23.45870 lon=-47.15720
+2026-11-16T12:28:05Z uplink POST /v1/ingest result=202 account=acct_norte
