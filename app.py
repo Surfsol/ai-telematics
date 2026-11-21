@@ -14,6 +14,187 @@ CATALOG = APP_DIR / "table-descriptions.md"
 MERGED_DIR = APP_DIR / "merged tables"
 CASES_DIR = APP_DIR / "cases"
 
+_CASE_DRAFT_JS = r"""
+export default function (component) {
+  const { data, setTriggerValue } = component
+  const storageKey = "ai-telematics.case-draft"
+
+  const control = (key) => {
+    const root = document.querySelector(".st-key-" + key)
+    if (!root) return null
+    return root.querySelector("textarea, input:not([type=checkbox])")
+  }
+
+  const readRaw = () => {
+    try {
+      return JSON.parse(localStorage.getItem(storageKey) || "null")
+    } catch (error) {
+      return null
+    }
+  }
+
+  const emptyStore = () => ({ active: "", cases: {} })
+
+  const readStore = () => {
+    const raw = readRaw()
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return emptyStore()
+    if (raw.cases && typeof raw.cases === "object" && !Array.isArray(raw.cases)) {
+      return {
+        active: typeof raw.active === "string" ? raw.active : "",
+        cases: raw.cases,
+      }
+    }
+    const folder = typeof raw.folder === "string" ? raw.folder : ""
+    const store = emptyStore()
+    store.active = folder
+    store.cases[folder] = {
+      folder,
+      name: typeof raw.name === "string" ? raw.name : "",
+      issue: typeof raw.issue === "string" ? raw.issue : "",
+      theories: Array.isArray(raw.theories) ? raw.theories : [],
+    }
+    localStorage.setItem(storageKey, JSON.stringify(store))
+    return store
+  }
+
+  const writeStore = (store) => {
+    localStorage.setItem(storageKey, JSON.stringify(store))
+  }
+
+  const storedDraft = (store, folder) => {
+    if (!Object.prototype.hasOwnProperty.call(store.cases, folder)) return null
+    const draft = store.cases[folder]
+    if (!draft || typeof draft !== "object" || Array.isArray(draft)) return null
+    return draft
+  }
+
+  const readTheories = () => {
+    const theories = []
+    for (let index = 0; index < 1000; index += 1) {
+      const text = control("theory_" + index)
+      const evidence = control("evidence_" + index)
+      const fixes = document.querySelector(".st-key-fixes_" + index + " input[type=checkbox]")
+      if (!text && !evidence && !fixes) break
+      theories.push({
+        text: text ? text.value : "",
+        evidence: evidence ? evidence.value : "",
+        fixes: !!(fixes && fixes.checked),
+      })
+    }
+    return theories
+  }
+
+  const writeFromDom = () => {
+    const name = control("case_name")
+    const issue = control("customer_issue")
+    const theories = readTheories()
+    if (!name && !issue && theories.length === 0) return
+    const folder = window.__caseDraftFolder || ""
+    const store = readStore()
+    store.cases[folder] = {
+      folder,
+      name: name ? name.value : "",
+      issue: issue ? issue.value : "",
+      theories,
+    }
+    store.active = folder
+    writeStore(store)
+  }
+
+  const fieldKey = (target) => {
+    const box = target && target.closest && target.closest("[class*='st-key-']")
+    if (!box) return ""
+    for (const cls of box.classList) {
+      if (cls.startsWith("st-key-")) return cls.slice("st-key-".length)
+    }
+    return ""
+  }
+
+  window.__caseDraftSend = setTriggerValue
+  if (window.__caseDraftListenerVersion !== 3) {
+    if (window.__caseDraftOnEdit) {
+      document.removeEventListener("input", window.__caseDraftOnEdit, true)
+      document.removeEventListener("change", window.__caseDraftOnEdit, true)
+    }
+    if (window.__caseDraftOnSave) {
+      document.removeEventListener("click", window.__caseDraftOnSave, true)
+    }
+    window.__caseDraftListenerVersion = 3
+    window.__caseDraftOnEdit = (event) => {
+      const key = fieldKey(event.target)
+      if (key === "case_name" || key === "customer_issue" || /^(theory|evidence|fixes)_\d+$/.test(key)) {
+        writeFromDom()
+      }
+    }
+    window.__caseDraftOnSave = (event) => {
+      const key = fieldKey(event.target)
+      if (!key.startsWith("save_theory_")) return
+      const index = Number(key.slice("save_theory_".length))
+      if (!Number.isInteger(index)) return
+      writeFromDom()
+      const theories = readTheories()
+      const theory = theories[index] || { text: "", evidence: "", fixes: false }
+      if (window.__caseDraftSend) window.__caseDraftSend("save_request", { index, theory })
+    }
+    document.addEventListener("input", window.__caseDraftOnEdit, true)
+    document.addEventListener("change", window.__caseDraftOnEdit, true)
+    document.addEventListener("click", window.__caseDraftOnSave, true)
+  }
+
+  if (data && data.op === "read") {
+    const store = readStore()
+    const draft = storedDraft(store, store.active)
+    window.__caseDraftFolder = (draft && draft.folder) || ""
+    if (!window.__caseDraftRead) {
+      window.__caseDraftRead = true
+      setTriggerValue("restored", { ready: true, draft: draft || {} })
+    }
+    return
+  }
+
+  if (data && data.op === "lookup") {
+    writeFromDom()
+    const store = readStore()
+    const folder = typeof data.folder === "string" ? data.folder : ""
+    const draft = storedDraft(store, folder)
+    if (window.__caseDraftLookupToken !== data.token) {
+      window.__caseDraftLookupToken = data.token
+      setTriggerValue("found", { ready: true, token: data.token, folder, draft })
+    }
+    return
+  }
+
+  const folder = (data && data.folder) || ""
+  window.__caseDraftFolder = folder
+  if (data && data.op === "replace" && data.draft) {
+    const store = readStore()
+    const next = data.draft.folder || ""
+    if (typeof data.previous === "string" && data.previous !== next) {
+      delete store.cases[data.previous]
+    }
+    store.cases[next] = data.draft
+    store.active = next
+    writeStore(store)
+    window.__caseDraftFolder = next
+    return
+  }
+  if (data && data.op === "listen") {
+    const store = readStore()
+    if (store.active !== folder) {
+      store.active = folder
+      writeStore(store)
+    }
+  }
+}
+"""
+
+_CASE_DRAFT = st.components.v2.component(
+    "case_draft",
+    html="<div></div>",
+    css=":host { display: none; }",
+    js=_CASE_DRAFT_JS,
+)
+
 
 def load_csv(path: Path) -> pd.DataFrame:
     return pd.read_csv(path)
@@ -452,6 +633,24 @@ def write_case_folder(case: dict, cases_dir: Path = CASES_DIR, previous: str = "
     return folder_name
 
 
+def remove_theory(index: int):
+    count = len(st.session_state.theories)
+    texts = [st.session_state.get(f"theory_{i}", "") for i in range(count)]
+    evidence = [st.session_state.get(f"evidence_{i}", "") for i in range(count)]
+    fixes = [bool(st.session_state.get(f"fixes_{i}", False)) for i in range(count)]
+    del texts[index]
+    del evidence[index]
+    del fixes[index]
+    st.session_state.theories = [{} for _ in texts]
+    for i, (text, item, fix) in enumerate(zip(texts, evidence, fixes)):
+        st.session_state[f"theory_{i}"] = text
+        st.session_state[f"evidence_{i}"] = item
+        st.session_state[f"fixes_{i}"] = fix
+    for i in range(len(texts), count):
+        for prefix in ("theory", "evidence", "fixes"):
+            st.session_state.pop(f"{prefix}_{i}", None)
+
+
 def apply_case_state(case: dict):
     st.session_state.case_name = case.get("name", "")
     st.session_state.customer_issue = case.get("issue", "")
@@ -545,42 +744,202 @@ def remember_case_table(df: pd.DataFrame, table_name: str, filtered: bool, note:
     st.success(f"Saved {file_name}")
 
 
+def draft_from_state() -> dict:
+    return {
+        "folder": st.session_state.get("open_case_folder", ""),
+        "name": st.session_state.get("case_name", ""),
+        "issue": st.session_state.get("customer_issue", ""),
+        "theories": [
+            {
+                "text": st.session_state.get(f"theory_{index}", ""),
+                "evidence": st.session_state.get(f"evidence_{index}", ""),
+                "fixes": bool(st.session_state.get(f"fixes_{index}", False)),
+            }
+            for index in range(len(st.session_state.theories))
+        ],
+    }
+
+
+def queue_draft_replace(previous: str | None = None):
+    st.session_state.draft_replace = {
+        "draft": draft_from_state(),
+        "previous": previous,
+    }
+
+
+def _mount_case_draft(data: dict):
+    return _CASE_DRAFT(
+        key="case_draft",
+        data=data,
+        height=0,
+        on_restored_change=lambda: None,
+        on_save_request_change=lambda: None,
+        on_found_change=lambda: None,
+    )
+
+
+def open_case_choice(choice: str):
+    if choice:
+        parsed = parse_case_md((CASES_DIR / choice / "case.md").read_text(encoding="utf-8"))
+        parsed["folder"] = choice
+    else:
+        parsed = {
+            "name": "",
+            "issue": "",
+            "theories": [],
+            "tables": [],
+            "folder": "",
+        }
+    apply_case_state(parsed)
+    if choice:
+        absorb_case_data(choice)
+    st.session_state.case_choice = choice
+    st.session_state.loaded_case = choice
+    queue_draft_replace()
+
+
+def resolve_case_lookup():
+    choice = st.session_state.lookup_choice
+    token = st.session_state.get("lookup_token", "")
+    result = _mount_case_draft({"op": "lookup", "folder": choice, "token": token})
+    found = getattr(result, "found", None)
+    if not isinstance(found, dict) or not found.get("ready") or found.get("token") != token:
+        st.stop()
+    st.session_state.pop("lookup_choice", None)
+    draft = found.get("draft")
+    if isinstance(draft, dict):
+        draft = dict(draft)
+        draft["folder"] = choice
+        apply_draft(draft)
+    else:
+        open_case_choice(choice)
+    st.rerun()
+
+
+def apply_draft(draft: dict):
+    folder = draft.get("folder") or ""
+    if folder and not (CASES_DIR / folder / "case.md").is_file():
+        folder = ""
+    theories = []
+    for item in draft.get("theories") or []:
+        if not isinstance(item, dict):
+            item = {}
+        theories.append(
+            {
+                "text": str(item.get("text") or ""),
+                "evidence": str(item.get("evidence") or ""),
+                "fixes": bool(item.get("fixes")),
+            }
+        )
+    tables = []
+    if folder:
+        parsed = parse_case_md((CASES_DIR / folder / "case.md").read_text(encoding="utf-8"))
+        tables = list(parsed.get("tables") or [])
+    apply_case_state(
+        {
+            "name": str(draft.get("name") or ""),
+            "issue": str(draft.get("issue") or ""),
+            "theories": theories,
+            "tables": tables,
+            "folder": folder,
+        }
+    )
+    st.session_state.case_choice = folder
+    st.session_state.loaded_case = folder
+    if folder:
+        absorb_case_data(folder)
+
+
+def sync_case_draft(*, final: bool):
+    if not st.session_state.get("draft_checked"):
+        if final:
+            return
+        result = _mount_case_draft({"op": "read", "folder": ""})
+        restored = getattr(result, "restored", None)
+        if not isinstance(restored, dict) or not restored.get("ready"):
+            st.stop()
+        apply_draft(restored.get("draft") or {})
+        st.session_state.draft_checked = True
+        st.rerun()
+    if not final:
+        if "lookup_choice" in st.session_state:
+            resolve_case_lookup()
+        return
+    if "draft_replace" in st.session_state:
+        queued = st.session_state.pop("draft_replace")
+        if isinstance(queued, dict) and "draft" in queued:
+            draft = queued["draft"]
+            previous = queued.get("previous")
+        else:
+            draft = queued
+            previous = None
+        data = {"op": "replace", "folder": draft.get("folder", ""), "draft": draft}
+        if isinstance(previous, str):
+            data["previous"] = previous
+    else:
+        data = {"op": "listen", "folder": st.session_state.get("open_case_folder", "")}
+    result = _mount_case_draft(data)
+    request = getattr(result, "save_request", None)
+    if isinstance(request, dict) and isinstance(request.get("index"), int):
+        save_theory(request["index"], request.get("theory") or {})
+
+
+def save_theory(index: int, theory: dict | None = None):
+    folder_name = st.session_state.get("open_case_folder", "")
+    folder = CASES_DIR / folder_name if folder_name else None
+    if folder is None or not (folder / "case.md").is_file():
+        st.error("Save the case first.")
+        return
+    parsed = parse_case_md((folder / "case.md").read_text(encoding="utf-8"))
+    case_date, saved_name = split_case_folder(folder_name)
+    theories = list(parsed.get("theories") or [])
+    while len(theories) < index:
+        theories.append({"text": "", "evidence": "", "fixes": False})
+    source = theory or {}
+    current = {
+        "text": str(source.get("text", st.session_state.get(f"theory_{index}", "")) or ""),
+        "evidence": str(source.get("evidence", st.session_state.get(f"evidence_{index}", "")) or ""),
+        "fixes": bool(source.get("fixes", st.session_state.get(f"fixes_{index}", False))),
+    }
+    if index == len(theories):
+        theories.append(current)
+    else:
+        theories[index] = current
+    payload = {
+        "name": parsed.get("name") or saved_name,
+        "date": parsed.get("date") or case_date,
+        "issue": parsed.get("issue", ""),
+        "theories": theories,
+        "tables": list(parsed.get("tables") or []),
+    }
+    (folder / "case.md").write_text(render_case_md(payload), encoding="utf-8")
+    st.success(f"Saved theory {index + 1}")
+
+
 def render_investigation():
     cases = list_cases()
     if "pending_case_choice" in st.session_state:
         st.session_state.case_choice = st.session_state.pop("pending_case_choice")
-    choice = st.selectbox(
+    case_row = st.container(horizontal=True, vertical_alignment="bottom")
+    choice = case_row.selectbox(
         "Cases",
         [""] + cases,
         format_func=lambda value: value if value else "Select a case",
         key="case_choice",
     )
     if choice != st.session_state.get("loaded_case", ""):
-        st.session_state.loaded_case = choice
-        if choice:
-            parsed = parse_case_md((CASES_DIR / choice / "case.md").read_text(encoding="utf-8"))
-            parsed["folder"] = choice
-            st.session_state.pending_case = parsed
-        else:
-            st.session_state.pending_case = {
-                "name": "",
-                "issue": "",
-                "theories": [],
-                "tables": [],
-                "folder": "",
-            }
+        serial = int(st.session_state.get("lookup_serial", 0)) + 1
+        st.session_state.lookup_serial = serial
+        st.session_state.lookup_choice = choice
+        st.session_state.lookup_token = str(serial)
         st.rerun()
-    if "pending_case" in st.session_state:
-        pending = st.session_state.pop("pending_case")
-        apply_case_state(pending)
-        if pending.get("folder"):
-            absorb_case_data(pending["folder"])
-    st.text_input("Case name", key="case_name")
+    case_row.text_input("Case name", key="case_name")
     if st.button("Save case"):
+        previous = st.session_state.get("open_case_folder", "")
         try:
             folder_name = write_case_folder(
                 case_from_state(),
-                previous=st.session_state.get("open_case_folder", ""),
+                previous=previous,
             )
         except ValueError as exc:
             st.error(str(exc))
@@ -588,40 +947,42 @@ def render_investigation():
             st.session_state.open_case_folder = folder_name
             st.session_state.loaded_case = folder_name
             st.session_state.pending_case_choice = folder_name
+            queue_draft_replace(None if previous == folder_name else previous)
             st.success(f"Saved {folder_name}")
             st.rerun()
     case_folder = st.session_state.get("open_case_folder", "")
     if case_folder:
         data_dir = CASES_DIR / case_folder / "data"
-        st.caption(str(data_dir))
-        uploads = st.file_uploader("Upload data", accept_multiple_files=True, key="data_uploads")
-        if st.button("Save uploads"):
-            if not uploads:
-                st.error("Choose at least one file.")
-            else:
-                data_dir.mkdir(parents=True, exist_ok=True)
-                for uploaded in uploads:
-                    (data_dir / uploaded.name).write_bytes(uploaded.getvalue())
+        with st.expander("Add data"):
+            st.caption(str(data_dir))
+            uploads = st.file_uploader("Upload data", accept_multiple_files=True, key="data_uploads")
+            if st.button("Save uploads"):
+                if not uploads:
+                    st.error("Choose at least one file.")
+                else:
+                    data_dir.mkdir(parents=True, exist_ok=True)
+                    for uploaded in uploads:
+                        (data_dir / uploaded.name).write_bytes(uploaded.getvalue())
+                    count = absorb_case_data(case_folder)
+                    st.success(f"Saved {len(uploads)} files. Loaded {count} tables.")
+            st.text_input("Pasted file name", key="paste_name")
+            st.text_area("Paste file text", key="paste_body", height=68)
+            if st.button("Save pasted file"):
+                paste_name = st.session_state.get("paste_name", "").strip()
+                if not paste_name:
+                    st.error("Name the file, including its extension.")
+                else:
+                    data_dir.mkdir(parents=True, exist_ok=True)
+                    (data_dir / safe_filename(paste_name)).write_text(
+                        st.session_state.get("paste_body", ""),
+                        encoding="utf-8",
+                    )
+                    if Path(paste_name).suffix.lower() in SUPPORTED:
+                        absorb_case_data(case_folder)
+                    st.success(f"Saved {safe_filename(paste_name)}")
+            if st.button("Reload data"):
                 count = absorb_case_data(case_folder)
-                st.success(f"Saved {len(uploads)} files. Loaded {count} tables.")
-        st.text_input("Pasted file name", key="paste_name")
-        st.text_area("Paste file text", key="paste_body", height=68)
-        if st.button("Save pasted file"):
-            paste_name = st.session_state.get("paste_name", "").strip()
-            if not paste_name:
-                st.error("Name the file, including its extension.")
-            else:
-                data_dir.mkdir(parents=True, exist_ok=True)
-                (data_dir / safe_filename(paste_name)).write_text(
-                    st.session_state.get("paste_body", ""),
-                    encoding="utf-8",
-                )
-                if Path(paste_name).suffix.lower() in SUPPORTED:
-                    absorb_case_data(case_folder)
-                st.success(f"Saved {safe_filename(paste_name)}")
-        if st.button("Reload data"):
-            count = absorb_case_data(case_folder)
-            st.success(f"Loaded {count} tables from data.")
+                st.success(f"Loaded {count} tables from data.")
     if st.session_state.case_files:
         st.caption("Saved tables")
         for item in st.session_state.case_files:
@@ -629,13 +990,26 @@ def render_investigation():
     st.text_area("Customer issue", key="customer_issue")
     if st.button("Add theory"):
         st.session_state.theories.append({})
+        queue_draft_replace()
         st.rerun()
+    if "pending_remove_theory" in st.session_state:
+        remove_theory(st.session_state.pop("pending_remove_theory"))
+        for key in [key for key in st.session_state if key.startswith("remove_theory_")]:
+            del st.session_state[key]
+        queue_draft_replace()
     resolved = []
     for i in range(len(st.session_state.theories)):
-        st.text_area(f"Theory {i + 1}", key=f"theory_{i}")
-        st.text_area("Evidence", key=f"evidence_{i}")
-        if st.checkbox("This evidence fixes the issue", key=f"fixes_{i}"):
-            resolved.append(i + 1)
+        fields, actions = st.columns([5, 1], vertical_alignment="center")
+        with fields:
+            st.text_area(f"Theory {i + 1}", key=f"theory_{i}")
+            st.text_area("Evidence", key=f"evidence_{i}")
+            if st.checkbox("This evidence fixes the issue", key=f"fixes_{i}"):
+                resolved.append(i + 1)
+        with actions:
+            st.button("Save theory", key=f"save_theory_{i}")
+            if st.button("Remove theory", key=f"remove_theory_{i}"):
+                st.session_state.pending_remove_theory = i
+                st.rerun()
     if resolved:
         names = ", ".join(f"Theory {n}" for n in resolved)
         st.success(f"Issue resolved by {names}")
@@ -646,10 +1020,7 @@ def render_investigation():
 def main():
     st.set_page_config(page_title="Customer Issue", layout="wide")
     init_state()
-    st.markdown(
-        '<p style="font-size:1.15rem;font-weight:700;margin:0 0 0.4rem 0;">Customer Issue</p>',
-        unsafe_allow_html=True,
-    )
+    sync_case_draft(final=False)
 
     with st.sidebar:
         if "pending_folder" in st.session_state:
@@ -699,6 +1070,7 @@ def main():
     tables = st.session_state.tables
     if not tables:
         st.info("Choose a folder, or paste a path and click Load.")
+        sync_case_draft(final=True)
         return
 
     names = list(tables)
@@ -804,6 +1176,8 @@ def main():
             st.session_state.table_paths[name] = str(saved.resolve())
             st.session_state.pending_view = name
             st.rerun()
+
+    sync_case_draft(final=True)
 
 
 if __name__ == "__main__":
