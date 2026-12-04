@@ -1182,6 +1182,63 @@ def absorb_case_data(folder_name: str, cases_dir: Path = CASES_DIR):
     return len(loaded)
 
 
+def contains_mask(frame: pd.DataFrame, column: str, text: str) -> pd.Series:
+    return frame[column].astype(str).str.contains(text.strip(), case=False, na=False, regex=False)
+
+
+def filtered_frame(frame: pd.DataFrame, filters: list[dict]) -> pd.DataFrame:
+    mask = contains_mask(frame, filters[0]["column"], filters[0]["text"])
+    for item in filters[1:]:
+        nxt = contains_mask(frame, item["column"], item["text"])
+        mask = mask | nxt if item.get("join") == "or" else mask & nxt
+    return frame.loc[mask]
+
+
+def filter_note(filters: list[dict]) -> str:
+    parts = [f"{filters[0]['column']} contains {filters[0]['text'].strip()}"]
+    for item in filters[1:]:
+        parts.append(f"{item.get('join') or 'and'} {item['column']} contains {item['text'].strip()}")
+    return " ".join(parts)
+
+
+def filters_ready(rows: list[dict], columns: list[str]) -> str:
+    if any(not str(row.get("text") or "").strip() for row in rows):
+        return "Type the text to keep."
+    if any(row.get("column") not in columns for row in rows):
+        return "Choose a column."
+    return ""
+
+
+def read_filter_rows() -> list[dict]:
+    rows = []
+    for index in range(int(st.session_state.get("filter_count") or 1)):
+        rows.append(
+            {
+                "join": "or" if st.session_state.get(f"filter_join_{index}") == "or" else "and",
+                "column": st.session_state.get(f"filter_column_{index}", ""),
+                "text": str(st.session_state.get(f"filter_text_{index}") or ""),
+            }
+        )
+    return rows
+
+
+def assign_filter_rows(rows: list[dict], columns: list[str]):
+    cleaned = rows or [{}]
+    st.session_state.filter_count = len(cleaned)
+    for index, row in enumerate(cleaned):
+        column = row.get("column") if row.get("column") in columns else (columns[0] if columns else "")
+        st.session_state[f"filter_join_{index}"] = "or" if row.get("join") == "or" else "and"
+        st.session_state[f"filter_column_{index}"] = column
+        st.session_state[f"filter_text_{index}"] = str(row.get("text") or "")
+    index = len(cleaned)
+    while f"filter_column_{index}" in st.session_state or f"filter_text_{index}" in st.session_state:
+        st.session_state.pop(f"filter_join_{index}", None)
+        st.session_state.pop(f"filter_column_{index}", None)
+        st.session_state.pop(f"filter_text_{index}", None)
+        st.session_state.pop(f"remove_filter_{index}", None)
+        index += 1
+
+
 def remember_case_table(df: pd.DataFrame, table_name: str, filtered: bool, note: str):
     folder_name = st.session_state.get("open_case_folder", "")
     folder = CASES_DIR / folder_name if folder_name else None
@@ -2124,27 +2181,69 @@ def main():
                 st.write(f"stdlib {stdlib[0]} rows, {stdlib[1]} columns differ")
     else:
         st.write(f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns")
-    if "filter_column" in st.session_state and st.session_state.filter_column not in list(current.columns):
-        st.session_state.filter_column = list(current.columns)[0]
-    filter_column = st.selectbox("Filter column", list(current.columns), key="filter_column")
-    filter_text = st.text_input("Contains", key="filter_text")
+    columns = list(current.columns)
+    st.session_state.setdefault("filter_count", 1)
+    if "pending_filter_rows" in st.session_state:
+        assign_filter_rows(st.session_state.pop("pending_filter_rows"), columns)
+    if st.session_state.get("filter_for_table") != selected:
+        st.session_state.filter_for_table = selected
+        st.session_state.applied_filters = None
+        st.session_state.applied_filter_table = ""
+        for index in range(int(st.session_state.filter_count)):
+            column_key = f"filter_column_{index}"
+            if st.session_state.get(column_key) not in columns and columns:
+                st.session_state[column_key] = columns[0]
+    for index in range(int(st.session_state.filter_count)):
+        filter_row = st.container(horizontal=True, vertical_alignment="bottom")
+        if index:
+            filter_row.segmented_control(
+                "Match",
+                ["and", "or"],
+                default="and",
+                key=f"filter_join_{index}",
+            )
+        filter_row.selectbox("Filter column", columns, key=f"filter_column_{index}")
+        filter_row.text_input("Contains", key=f"filter_text_{index}")
+        if index and filter_row.button("Remove", key=f"remove_filter_{index}"):
+            rows = read_filter_rows()
+            del rows[index]
+            st.session_state.pending_filter_rows = rows
+            st.rerun()
+    applied = st.session_state.get("applied_filters")
+    filter_active = bool(applied) and st.session_state.get("applied_filter_table") == selected
+    filter_actions = st.container(horizontal=True, vertical_alignment="bottom")
+    if filter_actions.button("Add filter"):
+        rows = read_filter_rows()
+        rows.append({"join": "and", "column": columns[0] if columns else "", "text": ""})
+        st.session_state.pending_filter_rows = rows
+        st.rerun()
+    if filter_actions.button(
+        "Apply filter",
+        type="primary" if filter_active else "secondary",
+    ):
+        rows = read_filter_rows()
+        message = filters_ready(rows, columns)
+        if message:
+            st.error(message)
+        else:
+            st.session_state.applied_filters = rows
+            st.session_state.applied_filter_table = selected
+            st.rerun()
+    if filter_actions.button("Clear filter"):
+        st.session_state.applied_filters = None
+        st.session_state.applied_filter_table = ""
+        st.rerun()
+    shown = filtered_frame(current, applied) if filter_active else current
     entire_col, filtered_col = st.columns(2)
     if entire_col.button("Add entire table"):
         remember_case_table(current, selected, filtered=False, note="entire")
     if filtered_col.button("Add filtered table"):
-        if not filter_text.strip():
-            st.error("Type the text to keep.")
-        elif filter_column not in current.columns:
-            st.error("Choose a column.")
+        if not filter_active:
+            st.error("Apply the filter first.")
         else:
-            mask = current[filter_column].astype(str).str.contains(filter_text.strip(), case=False, na=False)
-            remember_case_table(
-                current.loc[mask],
-                selected,
-                filtered=True,
-                note=f"{filter_column} contains {filter_text.strip()}",
-            )
-    st.dataframe(current)
+            remember_case_table(shown, selected, filtered=True, note=filter_note(applied))
+    st.caption(f"Showing {len(shown)} of {len(current)} rows")
+    st.dataframe(shown)
     st.download_button(
         "Download xlsx",
         data=to_xlsx_bytes(current),
