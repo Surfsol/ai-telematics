@@ -1,10 +1,7 @@
 import csv
 import io
 import json
-import os
 import re
-import urllib.error
-import urllib.request
 from datetime import date
 from pathlib import Path
 
@@ -13,8 +10,6 @@ import streamlit as st
 
 SUPPORTED = {".csv", ".json", ".jsonl", ".log"}
 APP_DIR = Path(__file__).resolve().parent
-CATALOG = APP_DIR / "table-descriptions.md"
-MERGED_DIR = APP_DIR / "merged tables"
 CASES_DIR = APP_DIR / "cases"
 
 _CASE_DRAFT_JS = r"""
@@ -128,17 +123,6 @@ export default function (component) {
     return splitLines(text)
   }
 
-  const readMentioned = () => {
-    const text = widgetText("mentioned_text")
-    if (text === null) return null
-    return splitLines(text).map((line) => {
-      const splitAt = line.includes(" — ") ? " — " : (line.includes(" :: ") ? " :: " : "")
-      if (!splitAt) return { name: line, note: "" }
-      const parts = line.split(splitAt)
-      return { name: (parts.shift() || "").trim(), note: parts.join(splitAt).trim() }
-    }).filter((row) => row.name)
-  }
-
   const readFailures = () => readIndexed(
     (index) => widgetText("failure_" + index) !== null,
     (index) => ({
@@ -147,18 +131,12 @@ export default function (component) {
     }),
   )
 
-  const readAsk = () => readIndexed(
-    (index) => widgetText("ask_" + index) !== null,
-    (index) => widgetText("ask_" + index) || "",
-  )
-
   const writeFromDom = () => {
     const name = control("case_name")
     const issue = control("customer_issue")
     const requirements = widgetText("requirements")
-    const analysisText = widgetText("analysis_text")
     const theories = readTheories()
-    if (!name && !issue && requirements === null && analysisText === null && !theories) return
+    if (!name && !issue && requirements === null && !theories) return
     const folder = window.__caseDraftFolder || ""
     const store = readStore()
     const previous = store.cases[folder] || {}
@@ -167,14 +145,11 @@ export default function (component) {
       name: name ? name.value : "",
       issue: issue ? issue.value : "",
       requirements: requirements === null ? (previous.requirements || "") : requirements,
-      analysis_text: analysisText === null ? (previous.analysis_text || "") : analysisText,
       steps: readSteps() || previous.steps || [],
-      mentioned: readMentioned() || previous.mentioned || [],
       failures: (readFailures() || previous.failures || []).map((row, index) => ({
         text: row.text || "",
         status: row.status || ((previous.failures || [])[index] || {}).status || "No record",
       })),
-      ask: readAsk() || previous.ask || [],
       theories: theories || previous.theories || [],
     }
     store.active = folder
@@ -191,7 +166,7 @@ export default function (component) {
   }
 
   window.__caseDraftSend = setTriggerValue
-  if (window.__caseDraftListenerVersion !== 9) {
+  if (window.__caseDraftListenerVersion !== 11) {
     if (window.__caseDraftOnEdit) {
       document.removeEventListener("input", window.__caseDraftOnEdit, true)
       document.removeEventListener("change", window.__caseDraftOnEdit, true)
@@ -199,13 +174,12 @@ export default function (component) {
     if (window.__caseDraftOnSave) {
       document.removeEventListener("click", window.__caseDraftOnSave, true)
     }
-    window.__caseDraftListenerVersion = 9
+    window.__caseDraftListenerVersion = 11
     window.__caseDraftOnEdit = (event) => {
       const key = fieldKey(event.target)
       if (
-        key === "case_name" || key === "customer_issue" || key === "requirements" || key === "analysis_text"
-        || key === "steps_text" || key === "mentioned_text"
-        || /^(theory|proves|disproves|outcome|failure|failure_status|ask)_\d+$/.test(key)
+        key === "case_name" || key === "customer_issue" || key === "requirements" || key === "steps_text"
+        || /^(theory|proves|disproves|outcome|failure|failure_status)_\d+$/.test(key)
       ) {
         writeFromDom()
       }
@@ -409,8 +383,39 @@ def stdlib_shape(path: Path) -> tuple[int, int]:
     raise ValueError(f"unsupported type {suffix}")
 
 
-def read_catalog(path: Path = CATALOG) -> dict[str, dict[str, str]]:
-    if not path.is_file():
+def open_case_dir() -> Path | None:
+    folder = st.session_state.get("open_case_folder", "")
+    if not folder:
+        return None
+    return CASES_DIR / folder
+
+
+def catalog_path() -> Path | None:
+    folder = open_case_dir()
+    if folder is None:
+        return None
+    return folder / "table-descriptions.md"
+
+
+def queue_case_descriptions():
+    path = catalog_path()
+    catalog = read_catalog(path) if path else {}
+    pending = {
+        name: catalog.get(name, {}).get("description", "")
+        for name in st.session_state.get("tables") or {}
+    }
+    for name, entry in catalog.items():
+        pending.setdefault(name, entry.get("description", ""))
+    for key in list(st.session_state.keys()):
+        if isinstance(key, str) and key.startswith("description_"):
+            del st.session_state[key]
+    st.session_state.pending_descriptions = pending
+
+
+def read_catalog(path: Path | None = None) -> dict[str, dict[str, str]]:
+    if path is None:
+        path = catalog_path()
+    if path is None or not path.is_file():
         return {}
     entries = {}
     name = None
@@ -439,7 +444,11 @@ def read_catalog(path: Path = CATALOG) -> dict[str, dict[str, str]]:
     return entries
 
 
-def write_catalog(entries: dict[str, dict[str, str]], path: Path = CATALOG):
+def write_catalog(entries: dict[str, dict[str, str]], path: Path | None = None):
+    if path is None:
+        path = catalog_path()
+    if path is None:
+        return
     parts = ["# Tables", ""]
     for name, entry in entries.items():
         parts.append(f"## {name}")
@@ -453,7 +462,11 @@ def write_catalog(entries: dict[str, dict[str, str]], path: Path = CATALOG):
     path.write_text("\n".join(parts).rstrip() + "\n", encoding="utf-8")
 
 
-def ensure_entries(items: list[tuple[str, str]], path: Path = CATALOG):
+def ensure_entries(items: list[tuple[str, str]], path: Path | None = None):
+    if path is None:
+        path = catalog_path()
+    if path is None:
+        return
     entries = read_catalog(path)
     for name, file_path in items:
         if name in entries:
@@ -463,7 +476,11 @@ def ensure_entries(items: list[tuple[str, str]], path: Path = CATALOG):
     write_catalog(entries, path)
 
 
-def save_description(name: str, file_path: str, description: str, path: Path = CATALOG):
+def save_description(name: str, file_path: str, description: str, path: Path | None = None):
+    if path is None:
+        path = catalog_path()
+    if path is None:
+        return
     entries = read_catalog(path)
     current = entries.get(name, {"path": file_path, "description": ""})
     current["path"] = file_path or current.get("path", "")
@@ -477,9 +494,13 @@ def safe_filename(name: str) -> str:
     return cleaned or "table"
 
 
-def save_merged_table(name: str, df: pd.DataFrame) -> Path:
-    MERGED_DIR.mkdir(parents=True, exist_ok=True)
-    out = MERGED_DIR / f"{safe_filename(name)}.csv"
+def save_merged_table(name: str, df: pd.DataFrame) -> Path | None:
+    folder = open_case_dir()
+    if folder is None or not (folder / "case.md").is_file():
+        return None
+    merged_dir = folder / "merged"
+    merged_dir.mkdir(parents=True, exist_ok=True)
+    out = merged_dir / f"{safe_filename(name)}.csv"
     df.to_csv(out, index=False)
     ensure_entries([(name, str(out.resolve()))])
     return out
@@ -499,9 +520,7 @@ def init_state():
     st.session_state.setdefault("table_paths", {})
     st.session_state.setdefault("theories", [])
     st.session_state.setdefault("steps", [])
-    st.session_state.setdefault("mentioned", [])
     st.session_state.setdefault("failures", [])
-    st.session_state.setdefault("ask", [])
     st.session_state.setdefault("open_case_folder", "")
     st.session_state.setdefault("loaded_case", "")
     st.session_state.setdefault("case_files", [])
@@ -663,10 +682,6 @@ def render_case_md(case: dict) -> str:
         "",
         case.get("issue", "").strip(),
         "",
-        "## Analysis reply",
-        "",
-        case.get("analysis_text", "").strip(),
-        "",
         "## Steps",
         "",
     ]
@@ -674,22 +689,12 @@ def render_case_md(case: dict) -> str:
         text = str(item or "").strip()
         if text:
             lines.append(f"- {text}")
-    lines.extend(["", "## Mentioned", ""])
-    for item in case.get("mentioned", []):
-        name = str(item.get("name") or "").strip()
-        if name:
-            lines.append(f"- {name} :: {str(item.get('note') or '').strip()}")
     lines.extend(["", "## Failures", ""])
     for item in case.get("failures", []):
         text = str(item.get("text") or "").strip()
         if text:
             status = choice_label(item.get("status"), _STEP_FROM, "No record")
             lines.append(f"- {text} :: {status}")
-    lines.extend(["", "## Ask", ""])
-    for item in case.get("ask", []):
-        text = str(item or "").strip()
-        if text:
-            lines.append(f"- {text}")
     lines.append("")
     for index, theory in enumerate(case.get("theories", []), start=1):
         row = clean_theory(theory)
@@ -724,11 +729,8 @@ def parse_case_md(text: str) -> dict:
     date_value = ""
     requirements = ""
     issue = ""
-    analysis_text = ""
     steps = []
-    mentioned = []
     failures = []
-    ask = []
     theories = []
     tables = []
     section = None
@@ -742,14 +744,12 @@ def parse_case_md(text: str) -> dict:
             current = None
 
     def close_section():
-        nonlocal requirements, issue, analysis_text, current
+        nonlocal requirements, issue, current
         body = "\n".join(buf).strip()
         if section == "requirements":
             requirements = body
         elif section == "issue":
             issue = body
-        elif section == "analysis_text":
-            analysis_text = body
         elif section == "theory" and current is not None:
             current["text"] = body
         elif section == "proves" and current is not None:
@@ -771,22 +771,12 @@ def parse_case_md(text: str) -> dict:
                 section = "requirements"
             elif heading == "Customer issue":
                 section = "issue"
-            elif heading == "Analysis reply":
-                section = "analysis_text"
+            elif heading in {"Analysis reply", "Analysis", "Mentioned", "Network", "Ask", "Required data"}:
+                section = "ignored"
             elif heading == "Steps":
                 section = "steps"
-            elif heading == "Mentioned":
-                section = "mentioned"
             elif heading == "Failures":
                 section = "failures"
-            elif heading == "Ask":
-                section = "ask"
-            elif heading == "Network":
-                section = "mentioned"
-            elif heading == "Required data":
-                section = "ask"
-            elif heading == "Analysis":
-                section = "ignored"
             elif heading.startswith("Theory "):
                 finish_theory()
                 section = "theory"
@@ -813,24 +803,12 @@ def parse_case_md(text: str) -> dict:
         if section == "steps" and line.startswith("- "):
             steps.append(line[2:].strip())
             continue
-        if section == "mentioned" and line.startswith("- "):
-            parts = bullet_parts(line)
-            if len(parts) > 2:
-                name, note = parts[0], parts[2]
-            else:
-                name, note = parts[0] if parts else "", parts[1] if len(parts) > 1 else ""
-            if name:
-                mentioned.append({"name": name, "note": note})
-            continue
         if section == "failures" and line.startswith("- "):
             parts = bullet_parts(line)
             text = parts[0] if parts else ""
             status = parts[1] if len(parts) > 1 else "No record"
             if text:
                 failures.append({"text": text, "status": choice_label(status, _STEP_FROM, "No record")})
-            continue
-        if section == "ask" and line.startswith("- "):
-            ask.append(line[2:].strip())
             continue
         if section == "tables" and line.startswith("- "):
             parts = [part.strip() for part in line[2:].split("|")]
@@ -841,7 +819,7 @@ def parse_case_md(text: str) -> dict:
                     rows = int(token[0])
             tables.append({"file": parts[0] if parts else "", "rows": rows, "note": parts[2] if len(parts) > 2 else ""})
             continue
-        if section in {"requirements", "issue", "analysis_text", "theory", "proves", "disproves", "evidence"}:
+        if section in {"requirements", "issue", "theory", "proves", "disproves", "evidence"}:
             buf.append(line)
     close_section()
     finish_theory()
@@ -850,11 +828,8 @@ def parse_case_md(text: str) -> dict:
         "date": date_value,
         "requirements": requirements,
         "issue": issue,
-        "analysis_text": analysis_text,
         "steps": steps,
-        "mentioned": mentioned,
         "failures": failures,
-        "ask": ask,
         "theories": theories,
         "tables": tables,
         "folder": "",
@@ -884,36 +859,8 @@ def steps_from_text(text: str) -> list[str]:
     return rows
 
 
-def mentioned_from_text(text: str) -> list[dict]:
-    rows = []
-    for line in steps_from_text(text):
-        if " — " in line:
-            name, note = line.split(" — ", 1)
-        elif " :: " in line:
-            name, note = line.split(" :: ", 1)
-        else:
-            name, note = line, ""
-        name = name.strip()
-        if name:
-            rows.append({"name": name, "note": note.strip()})
-    return rows
-
-
 def steps_to_text(steps) -> str:
     lines = [str(item or "").strip() for item in steps if str(item or "").strip()]
-    return "\n".join(f"{index}. {line}" for index, line in enumerate(lines, start=1))
-
-
-def mentioned_to_text(mentioned) -> str:
-    lines = []
-    for item in mentioned:
-        if not isinstance(item, dict):
-            continue
-        name = str(item.get("name") or "").strip()
-        note = str(item.get("note") or "").strip()
-        if not name:
-            continue
-        lines.append(f"{name} — {note}" if note else name)
     return "\n".join(f"{index}. {line}" for index, line in enumerate(lines, start=1))
 
 
@@ -927,37 +874,16 @@ def current_steps() -> list[str]:
     )
 
 
-def current_mentioned() -> list[dict]:
-    if "mentioned_text" in st.session_state:
-        return mentioned_from_text(st.session_state.mentioned_text)
-    if any(isinstance(item, dict) and "name" in item for item in st.session_state.mentioned):
-        return mentioned_from_text(mentioned_to_text(st.session_state.mentioned))
-    rows = []
-    for index in range(len(st.session_state.mentioned)):
-        rows.append(
-            {
-                "name": str(st.session_state.get(f"mentioned_{index}", "") or ""),
-                "note": str(st.session_state.get(f"mentioned_note_{index}", "") or ""),
-            }
-        )
-    return mentioned_from_text(mentioned_to_text(rows))
-
-
 def case_from_state() -> dict:
     folder = st.session_state.get("open_case_folder", "")
     saved_date, saved_name = split_case_folder(folder) if folder else ("", "")
     steps = current_steps()
-    mentioned = current_mentioned()
     failures = [
         {
             "text": str(st.session_state.get(f"failure_{index}", "") or ""),
             "status": choice_label(st.session_state.get(f"failure_status_{index}", "No record"), _STEP_FROM, "No record"),
         }
         for index in range(len(st.session_state.failures))
-    ]
-    ask = [
-        str(st.session_state.get(f"ask_{index}", "") or "")
-        for index in range(len(st.session_state.ask))
     ]
     theories = []
     for index in range(len(st.session_state.theories)):
@@ -977,11 +903,8 @@ def case_from_state() -> dict:
         "saved_name": saved_name,
         "requirements": st.session_state.get("requirements", ""),
         "issue": st.session_state.get("customer_issue", ""),
-        "analysis_text": st.session_state.get("analysis_text", ""),
         "steps": steps,
-        "mentioned": mentioned,
         "failures": failures,
-        "ask": ask,
         "theories": theories,
         "tables": list(st.session_state.get("case_files") or []),
     }
@@ -1015,16 +938,27 @@ def write_case_folder(case: dict, cases_dir: Path = CASES_DIR, previous: str = "
                 dest = folder / "data" / src.name
                 if src.resolve() != dest.resolve():
                     dest.write_bytes(src.read_bytes())
+        old_notes = old / "table-descriptions.md"
+        if old_notes.is_file():
+            dest = folder / "table-descriptions.md"
+            if old_notes.resolve() != dest.resolve():
+                dest.write_bytes(old_notes.read_bytes())
+        old_merged = old / "merged"
+        if old_merged.is_dir():
+            (folder / "merged").mkdir(exist_ok=True)
+            for src in old_merged.iterdir():
+                if not src.is_file():
+                    continue
+                dest = folder / "merged" / src.name
+                if src.resolve() != dest.resolve():
+                    dest.write_bytes(src.read_bytes())
     payload = {
         "name": case["name"].strip(),
         "date": case_date,
         "requirements": case.get("requirements", ""),
         "issue": case.get("issue", ""),
-        "analysis_text": case.get("analysis_text", ""),
         "steps": case.get("steps", []),
-        "mentioned": case.get("mentioned", []),
         "failures": case.get("failures", []),
-        "ask": case.get("ask", []),
         "theories": case.get("theories", []),
         "tables": case.get("tables", []),
     }
@@ -1094,13 +1028,7 @@ def apply_case_state(case: dict):
     st.session_state.case_name = case.get("name", "")
     st.session_state.requirements = case.get("requirements", "")
     st.session_state.customer_issue = case.get("issue", "")
-    st.session_state.analysis_text = case.get("analysis_text", "")
     steps = [str(item or "") for item in case.get("steps", [])]
-    mentioned = [
-        {"name": str(item.get("name") or ""), "note": str(item.get("note") or "")}
-        for item in case.get("mentioned", [])
-        if isinstance(item, dict)
-    ]
     failures = [
         {
             "text": str(item.get("text") or ""),
@@ -1109,28 +1037,19 @@ def apply_case_state(case: dict):
         for item in case.get("failures", [])
         if isinstance(item, dict)
     ]
-    ask = [str(item or "") for item in case.get("ask", [])]
     theories = [clean_theory(item) for item in case.get("theories", [])]
     st.session_state.steps = [text.strip() for text in steps if text.strip()]
-    st.session_state.mentioned = [
-        row for row in mentioned if row["name"].strip()
-    ]
     st.session_state.steps_text = steps_to_text(st.session_state.steps)
-    st.session_state.mentioned_text = mentioned_to_text(st.session_state.mentioned)
     st.session_state.failures = [{} for _ in failures]
-    st.session_state.ask = [{} for _ in ask]
     st.session_state.theories = [{} for _ in theories]
     st.session_state.case_files = list(case.get("tables", []))
     st.session_state.open_case_folder = case.get("folder", "")
     clear_indexed(("step",), 0)
-    clear_indexed(("mentioned", "mentioned_note"), 0)
     for index, row in enumerate(failures):
         st.session_state[f"failure_{index}"] = row["text"]
         st.session_state[f"failure_status_{index}"] = row["status"]
     clear_indexed(("failure", "failure_status"), len(failures))
-    for index, text in enumerate(ask):
-        st.session_state[f"ask_{index}"] = text
-    clear_indexed(("ask",), len(ask))
+    clear_indexed(("ask",), 0)
     for index, row in enumerate(theories):
         st.session_state[f"theory_{index}"] = row["text"]
         st.session_state[f"proves_{index}"] = row["proves"]
@@ -1257,11 +1176,8 @@ def remember_case_table(df: pd.DataFrame, table_name: str, filtered: bool, note:
         "date": case_date,
         "requirements": case.get("requirements", ""),
         "issue": case["issue"],
-        "analysis_text": case.get("analysis_text", ""),
         "steps": case.get("steps", []),
-        "mentioned": case.get("mentioned", []),
         "failures": case.get("failures", []),
-        "ask": case.get("ask", []),
         "theories": case["theories"],
         "tables": files,
     }
@@ -1276,11 +1192,8 @@ def draft_from_state() -> dict:
         "name": case["name"],
         "requirements": case["requirements"],
         "issue": case["issue"],
-        "analysis_text": case["analysis_text"],
         "steps": case["steps"],
-        "mentioned": case["mentioned"],
         "failures": case["failures"],
-        "ask": case["ask"],
         "theories": case["theories"],
     }
 
@@ -1318,6 +1231,7 @@ def open_case_choice(choice: str):
     apply_case_state(parsed)
     if choice:
         absorb_case_data(choice)
+    queue_case_descriptions()
     st.session_state.case_choice = choice
     st.session_state.loaded_case = choice
     queue_draft_replace()
@@ -1350,13 +1264,8 @@ def apply_draft(draft: dict):
         if not isinstance(item, dict):
             item = {}
         theories.append(clean_theory(item))
-    if any(key in draft for key in ("steps", "mentioned", "failures", "ask")):
+    if any(key in draft for key in ("steps", "failures")):
         steps = [str(item or "") for item in draft.get("steps") or []]
-        mentioned = [
-            {"name": str(item.get("name") or ""), "note": str(item.get("note") or "")}
-            for item in draft.get("mentioned") or []
-            if isinstance(item, dict)
-        ]
         failures = []
         for item in draft.get("failures") or []:
             if isinstance(item, dict):
@@ -1368,20 +1277,13 @@ def apply_draft(draft: dict):
                 )
             elif str(item or "").strip():
                 failures.append({"text": str(item).strip(), "status": "No record"})
-        ask = [str(item or "") for item in draft.get("ask") or []]
     else:
         steps = [
             str(item.get("text") or "")
             for item in draft.get("statements") or []
             if isinstance(item, dict) and str(item.get("text") or "").strip()
         ]
-        mentioned = [
-            {"name": str(item.get("name") or ""), "note": str(item.get("note") or "")}
-            for item in draft.get("network") or []
-            if isinstance(item, dict) and str(item.get("name") or "").strip()
-        ]
         failures = []
-        ask = [str(item or "") for item in draft.get("required_data") or []]
     tables = []
     if folder:
         parsed = parse_case_md((CASES_DIR / folder / "case.md").read_text(encoding="utf-8"))
@@ -1391,11 +1293,8 @@ def apply_draft(draft: dict):
             "name": str(draft.get("name") or ""),
             "requirements": str(draft.get("requirements") or ""),
             "issue": str(draft.get("issue") or ""),
-            "analysis_text": str(draft.get("analysis_text") or ""),
             "steps": steps,
-            "mentioned": mentioned,
             "failures": failures,
-            "ask": ask,
             "theories": theories,
             "tables": tables,
             "folder": folder,
@@ -1405,6 +1304,7 @@ def apply_draft(draft: dict):
     st.session_state.loaded_case = folder
     if folder:
         absorb_case_data(folder)
+    queue_case_descriptions()
 
 
 def sync_case_draft(*, final: bool):
@@ -1473,11 +1373,8 @@ def save_theory(index: int, theory: dict | None = None):
         "date": parsed.get("date") or case_date,
         "requirements": parsed.get("requirements", ""),
         "issue": parsed.get("issue", ""),
-        "analysis_text": parsed.get("analysis_text", ""),
         "steps": parsed.get("steps", []),
-        "mentioned": parsed.get("mentioned", []),
         "failures": parsed.get("failures", []),
-        "ask": parsed.get("ask", []),
         "theories": theories,
         "tables": list(parsed.get("tables") or []),
     }
@@ -1659,151 +1556,6 @@ def step_diagram_status(name: str, chosen: str, device_id: str) -> str:
     return judged or PATH_NONE
 
 
-ANALYSIS_INSTRUCTIONS = (
-    "Read the requirements and the customer issue before any case file is opened. "
-    "Return one JSON object and nothing else. "
-    "steps is an ordered list of actions to take when the requirements are long or the complaint is unclear. One line each. "
-    "mentioned is the devices and connections already named in the requirements or the complaint. "
-    "Each item is {name, note}. Add nothing the texts do not mention. "
-    "failures is an educated list of possible failure points along that picture. One line each. "
-    "ask is what to get from the customer or from management about the devices and the connections. One line each. "
-    'Shape: {"steps":["..."],"mentioned":[{"name":"...","note":"..."}],"failures":["..."],"ask":["..."]}'
-)
-
-
-def analysis_script(requirements: str, issue: str) -> str:
-    return f"{ANALYSIS_INSTRUCTIONS}\n\nRequirements:\n{requirements}\n\nCustomer issue:\n{issue}"
-
-
-def strip_json_fence(text: str) -> str:
-    body = str(text or "").strip()
-    if body.startswith("```"):
-        body = re.sub(r"^```(?:json)?", "", body).strip()
-        body = re.sub(r"```$", "", body).strip()
-    return body
-
-
-def _reply_lines(value) -> list[str]:
-    rows = []
-    for item in value or []:
-        if isinstance(item, str) and item.strip():
-            rows.append(item.strip())
-        elif isinstance(item, dict):
-            text = str(item.get("text") or item.get("name") or "").strip()
-            if text:
-                rows.append(text)
-    return rows
-
-
-def _reply_mentioned(value) -> list[dict]:
-    rows = []
-    for item in value or []:
-        if isinstance(item, str) and item.strip():
-            rows.append({"name": item.strip(), "note": ""})
-        elif isinstance(item, dict):
-            name = str(item.get("name") or "").strip()
-            if name:
-                rows.append({"name": name, "note": str(item.get("note") or "").strip()})
-    return rows
-
-
-def parse_analysis_reply(text: str) -> dict:
-    body = strip_json_fence(text)
-    if not body:
-        raise ValueError("The analysis reply is empty.")
-    parsed = json.loads(body)
-    if not isinstance(parsed, dict):
-        raise ValueError("The analysis reply must be a JSON object.")
-    steps = _reply_lines(parsed["steps"]) if "steps" in parsed else _reply_lines(parsed.get("statements"))
-    mentioned = _reply_mentioned(parsed["mentioned"]) if "mentioned" in parsed else _reply_mentioned(parsed.get("network"))
-    failures = _reply_lines(parsed["failures"]) if "failures" in parsed else []
-    ask = _reply_lines(parsed["ask"]) if "ask" in parsed else _reply_lines(parsed.get("required_data"))
-    return {"steps": steps, "mentioned": mentioned, "failures": failures, "ask": ask, "text": body}
-
-
-def keep_analysis_status(parsed: dict) -> dict:
-    current = case_from_state()
-    kept: dict[str, list[str]] = {}
-    for item in current["failures"]:
-        kept.setdefault(item["text"].strip(), []).append(item["status"])
-    failures = []
-    for text in parsed.get("failures", []):
-        bucket = kept.get(text.strip()) or []
-        status = bucket.pop(0) if bucket else "No record"
-        failures.append({"text": text, "status": choice_label(status, _STEP_FROM, "No record")})
-    return {
-        "steps": list(parsed.get("steps") or []),
-        "mentioned": list(parsed.get("mentioned") or []),
-        "failures": failures,
-        "ask": list(parsed.get("ask") or []),
-        "text": parsed.get("text", ""),
-    }
-
-
-def analyze_issue(requirements: str, issue: str) -> dict:
-    key = os.environ.get("CASE_AI_KEY") or os.environ.get("OPENAI_API_KEY") or ""
-    if not key:
-        raise RuntimeError("Set CASE_AI_KEY to the model key, then start Analyze again.")
-    url = os.environ.get("CASE_AI_URL") or "https://api.openai.com/v1/chat/completions"
-    model = os.environ.get("CASE_AI_MODEL") or "gpt-4o-mini"
-    prompt = {
-        "model": model,
-        "temperature": 0,
-        "messages": [
-            {"role": "system", "content": ANALYSIS_INSTRUCTIONS},
-            {"role": "user", "content": f"Requirements:\n{requirements}\n\nCustomer issue:\n{issue}"},
-        ],
-    }
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(prompt).encode("utf-8"),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError(f"The analysis call failed ({exc.code}). {detail}") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"The analysis call could not connect. {exc.reason}") from exc
-    return parse_analysis_reply(payload["choices"][0]["message"]["content"])
-
-
-def store_analysis(result: dict):
-    steps = [str(item or "") for item in result.get("steps", [])]
-    mentioned = [
-        {"name": str(item.get("name") or ""), "note": str(item.get("note") or "")}
-        for item in result.get("mentioned", [])
-        if isinstance(item, dict)
-    ]
-    failures = [
-        {
-            "text": str(item.get("text") or ""),
-            "status": choice_label(item.get("status"), _STEP_FROM, "No record"),
-        }
-        for item in result.get("failures", [])
-        if isinstance(item, dict)
-    ]
-    ask = [str(item or "") for item in result.get("ask", [])]
-    st.session_state.steps = [text.strip() for text in steps if text.strip()]
-    st.session_state.mentioned = [row for row in mentioned if row["name"].strip()]
-    st.session_state.steps_text = steps_to_text(st.session_state.steps)
-    st.session_state.mentioned_text = mentioned_to_text(st.session_state.mentioned)
-    st.session_state.failures = [{} for _ in failures]
-    st.session_state.ask = [{} for _ in ask]
-    clear_indexed(("step",), 0)
-    clear_indexed(("mentioned", "mentioned_note"), 0)
-    for index, row in enumerate(failures):
-        st.session_state[f"failure_{index}"] = row["text"]
-        st.session_state[f"failure_status_{index}"] = row["status"]
-    clear_indexed(("failure", "failure_status"), len(failures))
-    for index, text in enumerate(ask):
-        st.session_state[f"ask_{index}"] = text
-    clear_indexed(("ask",), len(ask))
-
-
 def render_data_path():
     if not st.session_state.get("open_case_folder"):
         return
@@ -1925,73 +1677,30 @@ def render_investigation():
         except ValueError as exc:
             st.error(str(exc))
         else:
+            _, old_name = split_case_folder(previous) if previous else ("", "")
+            _, new_name = split_case_folder(folder_name)
             st.session_state.open_case_folder = folder_name
             st.session_state.loaded_case = folder_name
             st.session_state.pending_case_choice = folder_name
+            if old_name != new_name:
+                queue_case_descriptions()
             queue_draft_replace(None if previous == folder_name else previous)
             st.success(f"Saved {folder_name}")
             st.rerun()
     requirements = st.text_area("Requirements", key="requirements")
     issue = st.text_area("Customer issue", key="customer_issue")
-    if "pending_analysis_text" in st.session_state:
-        st.session_state.analysis_text = st.session_state.pop("pending_analysis_text")
-    analysis = st.text_area("Analysis", key="analysis_text")
-    analyze_col, script_col, apply_col = st.columns(3)
-    if analyze_col.button("Analyze"):
-        try:
-            result = keep_analysis_status(analyze_issue(requirements, issue))
-        except (RuntimeError, KeyError, json.JSONDecodeError, ValueError) as exc:
-            st.error(str(exc))
-        else:
-            st.session_state.pending_analysis_text = result["text"]
-            store_analysis(result)
-            draft = draft_from_state()
-            draft["analysis_text"] = result["text"]
-            st.session_state.draft_replace = {"draft": draft, "previous": None}
-            st.rerun()
-    if script_col.button("Get AI script"):
-        st.session_state.show_ai_script = True
-    if apply_col.button("Apply analysis"):
-        try:
-            result = keep_analysis_status(parse_analysis_reply(analysis))
-        except json.JSONDecodeError:
-            st.error("The analysis reply is not a JSON object.")
-        except ValueError as exc:
-            st.error(str(exc))
-        else:
-            store_analysis(result)
-            draft = draft_from_state()
-            draft["analysis_text"] = analysis
-            st.session_state.draft_replace = {"draft": draft, "previous": None}
-            st.rerun()
-    if st.session_state.get("show_ai_script"):
-        st.code(analysis_script(requirements, issue), language="text")
     if "pending_steps_text" in st.session_state:
         st.session_state.steps_text = st.session_state.pop("pending_steps_text")
     elif "steps_text" not in st.session_state:
         st.session_state.steps_text = steps_to_text(current_steps())
-    if "pending_mentioned_text" in st.session_state:
-        st.session_state.mentioned_text = st.session_state.pop("pending_mentioned_text")
-    elif "mentioned_text" not in st.session_state:
-        st.session_state.mentioned_text = mentioned_to_text(current_mentioned())
     steps_body = st.text_area("Steps", key="steps_text", height="content", placeholder="1. First step")
-    mentioned_body = st.text_area("Mentioned", key="mentioned_text", height="content", placeholder="1. Name — note")
     steps_canonical = steps_to_text(steps_from_text(steps_body or ""))
-    mentioned_canonical = mentioned_to_text(mentioned_from_text(mentioned_body or ""))
-    renumber = False
     if (steps_body or "").strip() != steps_canonical:
         st.session_state.pending_steps_text = steps_canonical
-        renumber = True
-    if (mentioned_body or "").strip() != mentioned_canonical:
-        st.session_state.pending_mentioned_text = mentioned_canonical
-        renumber = True
-    if renumber:
         st.rerun()
     st.session_state.steps = steps_from_text(steps_body or "")
-    st.session_state.mentioned = mentioned_from_text(mentioned_body or "")
     render_line_list("Possible failures", "failures", "failure", "Add failure", "Failure", remove_failure)
-    render_line_list("Ask", "ask", "ask", "Add question", "Question")
-    lists_ready = bool(st.session_state.steps or st.session_state.mentioned or st.session_state.failures)
+    lists_ready = bool(st.session_state.steps or st.session_state.failures)
     if lists_ready:
         case_folder = st.session_state.get("open_case_folder", "")
         with st.expander("Add data"):
@@ -2152,17 +1861,29 @@ def main():
         st.caption(noted_path)
     save_col, reload_col = st.columns(2)
     if save_col.button("Save description"):
-        save_description(selected, noted_path, st.session_state.get(desc_key, ""))
-        st.success("Description saved.")
+        if catalog_path() is None:
+            st.error("Save the case first.")
+        else:
+            save_description(selected, noted_path, st.session_state.get(desc_key, ""))
+            st.success("Description saved.")
     if reload_col.button("Reload descriptions"):
-        fresh = read_catalog()
-        st.session_state.pending_descriptions = {
-            name: entry.get("description", "") for name, entry in fresh.items()
-        }
-        st.rerun()
+        path = catalog_path()
+        if path is None:
+            st.error("Save the case first.")
+        else:
+            fresh = read_catalog(path)
+            pending = {
+                name: entry.get("description", "") for name, entry in fresh.items()
+            }
+            for name in st.session_state.tables:
+                pending.setdefault(name, "")
+            st.session_state.pending_descriptions = pending
+            st.rerun()
     pandas_shape = (len(current), len(current.columns))
     source = Path(st.session_state.table_paths.get(selected, ""))
-    merged_file = source.is_file() and source.parent.resolve() == MERGED_DIR.resolve()
+    case_dir = open_case_dir()
+    merged_dir = (case_dir / "merged").resolve() if case_dir is not None else None
+    merged_file = source.is_file() and merged_dir is not None and source.parent.resolve() == merged_dir
     if source.is_file() and not merged_file:
         try:
             stdlib = stdlib_shape(source)
@@ -2265,14 +1986,19 @@ def main():
             st.error("Pick at least one column to match on.")
         elif not result_name.strip():
             st.error("Name the new table.")
+        elif open_case_dir() is None:
+            st.error("Save the case first.")
         else:
             merged = merge_tables(tables[left_name], tables[right_name], keys, how)
             name = result_name.strip()
-            st.session_state.tables[name] = merged
             saved = save_merged_table(name, merged)
-            st.session_state.table_paths[name] = str(saved.resolve())
-            st.session_state.pending_view = name
-            st.rerun()
+            if saved is None:
+                st.error("Save the case first.")
+            else:
+                st.session_state.tables[name] = merged
+                st.session_state.table_paths[name] = str(saved.resolve())
+                st.session_state.pending_view = name
+                st.rerun()
 
     sync_case_draft(final=True)
 

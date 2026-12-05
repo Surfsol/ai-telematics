@@ -3,8 +3,6 @@
 ## config-changes.csv
 path: C:\Users\surf\Documents\projects\ai-telematics\cases\2026-11-20-Sample GPS\data\config-changes.csv
 
-Customer is not recieving gps signals. Customer believes it is a faulty device.
-
 ## customer-map.csv
 path: C:\Users\surf\Documents\projects\ai-telematics\cases\2026-11-20-Sample GPS\data\customer-map.csv
 
@@ -25,11 +23,3 @@ path: C:\Users\surf\Documents\projects\ai-telematics\cases\2026-11-20-Sample GPS
 
 ## webhooks.jsonl
 path: C:\Users\surf\Documents\projects\ai-telematics\cases\2026-11-20-Sample GPS\data\webhooks.jsonl
-
-## 2026-11-20-Sample GPS/config-changes.csv
-path: C:\Users\surf\Documents\projects\codility\evidence-viewer\cases\2026-11-20-Sample GPS\data\config-changes.csv
-
-## fleet_telematics_device_logs.csv
-path: C:\Users\surf\Documents\telematics practice\device\fleet_telematics_device_logs.csv
-
-fleet telematics device logs
