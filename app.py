@@ -123,20 +123,13 @@ export default function (component) {
     return splitLines(text)
   }
 
-  const readFailures = () => readIndexed(
-    (index) => widgetText("failure_" + index) !== null,
-    (index) => ({
-      text: widgetText("failure_" + index) || "",
-      status: widgetText("failure_status_" + index) || "",
-    }),
-  )
-
   const writeFromDom = () => {
     const name = control("case_name")
     const issue = control("customer_issue")
     const requirements = widgetText("requirements")
+    const diagram = widgetText("diagram")
     const theories = readTheories()
-    if (!name && !issue && requirements === null && !theories) return
+    if (!name && !issue && requirements === null && diagram === null && !theories) return
     const folder = window.__caseDraftFolder || ""
     const store = readStore()
     const previous = store.cases[folder] || {}
@@ -145,11 +138,8 @@ export default function (component) {
       name: name ? name.value : "",
       issue: issue ? issue.value : "",
       requirements: requirements === null ? (previous.requirements || "") : requirements,
+      diagram: diagram === null ? (previous.diagram || "") : diagram,
       steps: readSteps() || previous.steps || [],
-      failures: (readFailures() || previous.failures || []).map((row, index) => ({
-        text: row.text || "",
-        status: row.status || ((previous.failures || [])[index] || {}).status || "No record",
-      })),
       theories: theories || previous.theories || [],
     }
     store.active = folder
@@ -166,7 +156,7 @@ export default function (component) {
   }
 
   window.__caseDraftSend = setTriggerValue
-  if (window.__caseDraftListenerVersion !== 11) {
+  if (window.__caseDraftListenerVersion !== 12) {
     if (window.__caseDraftOnEdit) {
       document.removeEventListener("input", window.__caseDraftOnEdit, true)
       document.removeEventListener("change", window.__caseDraftOnEdit, true)
@@ -174,12 +164,12 @@ export default function (component) {
     if (window.__caseDraftOnSave) {
       document.removeEventListener("click", window.__caseDraftOnSave, true)
     }
-    window.__caseDraftListenerVersion = 11
+    window.__caseDraftListenerVersion = 12
     window.__caseDraftOnEdit = (event) => {
       const key = fieldKey(event.target)
       if (
-        key === "case_name" || key === "customer_issue" || key === "requirements" || key === "steps_text"
-        || /^(theory|proves|disproves|outcome|failure|failure_status)_\d+$/.test(key)
+        key === "case_name" || key === "customer_issue" || key === "requirements" || key === "diagram" || key === "steps_text"
+        || /^(theory|proves|disproves|outcome)_\d+$/.test(key)
       ) {
         writeFromDom()
       }
@@ -520,10 +510,10 @@ def init_state():
     st.session_state.setdefault("table_paths", {})
     st.session_state.setdefault("theories", [])
     st.session_state.setdefault("steps", [])
-    st.session_state.setdefault("failures", [])
     st.session_state.setdefault("open_case_folder", "")
     st.session_state.setdefault("loaded_case", "")
     st.session_state.setdefault("case_files", [])
+    st.session_state.setdefault("saved_case_fields", None)
 
 
 def pick_folder() -> str:
@@ -603,42 +593,13 @@ def split_case_folder(folder_name: str) -> tuple[str, str]:
     return "", folder_name
 
 
-KIND_LABELS = ("Customer states", "Required")
-STATUS_LABELS = ("Unverified", "Confirmed", "Contradicted")
-STEP_LABELS = ("No record", "OK", "Stopped")
-_KIND_FROM = {"customer": "Customer states", "customer states": "Customer states", "required": "Required"}
-_STATUS_FROM = {"unverified": "Unverified", "confirmed": "Confirmed", "contradicted": "Contradicted"}
-_STEP_FROM = {"none": "No record", "no record": "No record", "ok": "OK", "stopped": "Stopped"}
-
-
-def choice_label(value, mapping: dict, default: str) -> str:
-    text = " ".join(str(value or "").split())
-    found = mapping.get(text.lower())
-    if found:
-        return found
-    if text in mapping.values():
-        return text
-    lowered = text.lower()
-    for label in mapping.values():
-        if label.lower() in lowered:
-            return label
-    return default
-
-
-def clean_statement(item: dict) -> dict:
-    return {
-        "text": str(item.get("text") or ""),
-        "kind": choice_label(item.get("kind"), _KIND_FROM, "Customer states"),
-        "status": choice_label(item.get("status"), _STATUS_FROM, "Unverified"),
-    }
-
-
-def clean_step(item: dict) -> dict:
-    return {
-        "name": str(item.get("name") or ""),
-        "note": str(item.get("note") or ""),
-        "status": choice_label(item.get("status"), _STEP_FROM, "No record"),
-    }
+def diagram_source(text: str) -> str:
+    lines = str(text or "").strip().splitlines()
+    if lines and lines[0].startswith("```"):
+        lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+    return "\n".join(lines).strip()
 
 
 def theory_outcome(item: dict) -> str:
@@ -664,10 +625,6 @@ def clean_theory(item: dict) -> dict:
     }
 
 
-def bullet_parts(line: str) -> list[str]:
-    return [part.strip() for part in line[2:].split(" :: ")]
-
-
 def render_case_md(case: dict) -> str:
     lines = [
         f"# {case['name']}",
@@ -682,19 +639,17 @@ def render_case_md(case: dict) -> str:
         "",
         case.get("issue", "").strip(),
         "",
-        "## Steps",
+        "## Diagram",
         "",
     ]
+    diagram = diagram_source(case.get("diagram", ""))
+    if diagram:
+        lines.extend(["```mermaid", diagram, "```", ""])
+    lines.extend(["## Steps", ""])
     for item in case.get("steps", []):
         text = str(item or "").strip()
         if text:
             lines.append(f"- {text}")
-    lines.extend(["", "## Failures", ""])
-    for item in case.get("failures", []):
-        text = str(item.get("text") or "").strip()
-        if text:
-            status = choice_label(item.get("status"), _STEP_FROM, "No record")
-            lines.append(f"- {text} :: {status}")
     lines.append("")
     for index, theory in enumerate(case.get("theories", []), start=1):
         row = clean_theory(theory)
@@ -729,8 +684,8 @@ def parse_case_md(text: str) -> dict:
     date_value = ""
     requirements = ""
     issue = ""
+    diagram = ""
     steps = []
-    failures = []
     theories = []
     tables = []
     section = None
@@ -744,12 +699,14 @@ def parse_case_md(text: str) -> dict:
             current = None
 
     def close_section():
-        nonlocal requirements, issue, current
+        nonlocal requirements, issue, diagram, current
         body = "\n".join(buf).strip()
         if section == "requirements":
             requirements = body
         elif section == "issue":
             issue = body
+        elif section == "diagram":
+            diagram = diagram_source(body)
         elif section == "theory" and current is not None:
             current["text"] = body
         elif section == "proves" and current is not None:
@@ -771,12 +728,12 @@ def parse_case_md(text: str) -> dict:
                 section = "requirements"
             elif heading == "Customer issue":
                 section = "issue"
-            elif heading in {"Analysis reply", "Analysis", "Mentioned", "Network", "Ask", "Required data"}:
+            elif heading == "Diagram":
+                section = "diagram"
+            elif heading in {"Analysis reply", "Analysis", "Mentioned", "Network", "Ask", "Required data", "Failures"}:
                 section = "ignored"
             elif heading == "Steps":
                 section = "steps"
-            elif heading == "Failures":
-                section = "failures"
             elif heading.startswith("Theory "):
                 finish_theory()
                 section = "theory"
@@ -803,13 +760,6 @@ def parse_case_md(text: str) -> dict:
         if section == "steps" and line.startswith("- "):
             steps.append(line[2:].strip())
             continue
-        if section == "failures" and line.startswith("- "):
-            parts = bullet_parts(line)
-            text = parts[0] if parts else ""
-            status = parts[1] if len(parts) > 1 else "No record"
-            if text:
-                failures.append({"text": text, "status": choice_label(status, _STEP_FROM, "No record")})
-            continue
         if section == "tables" and line.startswith("- "):
             parts = [part.strip() for part in line[2:].split("|")]
             rows = 0
@@ -819,7 +769,7 @@ def parse_case_md(text: str) -> dict:
                     rows = int(token[0])
             tables.append({"file": parts[0] if parts else "", "rows": rows, "note": parts[2] if len(parts) > 2 else ""})
             continue
-        if section in {"requirements", "issue", "theory", "proves", "disproves", "evidence"}:
+        if section in {"requirements", "issue", "diagram", "theory", "proves", "disproves", "evidence"}:
             buf.append(line)
     close_section()
     finish_theory()
@@ -828,8 +778,8 @@ def parse_case_md(text: str) -> dict:
         "date": date_value,
         "requirements": requirements,
         "issue": issue,
+        "diagram": diagram,
         "steps": steps,
-        "failures": failures,
         "theories": theories,
         "tables": tables,
         "folder": "",
@@ -878,13 +828,6 @@ def case_from_state() -> dict:
     folder = st.session_state.get("open_case_folder", "")
     saved_date, saved_name = split_case_folder(folder) if folder else ("", "")
     steps = current_steps()
-    failures = [
-        {
-            "text": str(st.session_state.get(f"failure_{index}", "") or ""),
-            "status": choice_label(st.session_state.get(f"failure_status_{index}", "No record"), _STEP_FROM, "No record"),
-        }
-        for index in range(len(st.session_state.failures))
-    ]
     theories = []
     for index in range(len(st.session_state.theories)):
         theories.append(
@@ -903,11 +846,106 @@ def case_from_state() -> dict:
         "saved_name": saved_name,
         "requirements": st.session_state.get("requirements", ""),
         "issue": st.session_state.get("customer_issue", ""),
+        "diagram": st.session_state.get("diagram", ""),
         "steps": steps,
-        "failures": failures,
         "theories": theories,
         "tables": list(st.session_state.get("case_files") or []),
     }
+
+
+def saved_fields_from_case(case: dict) -> dict:
+    steps = [str(item or "").strip() for item in case.get("steps", []) if str(item or "").strip()]
+    theories = []
+    for item in case.get("theories", []):
+        row = clean_theory(item if isinstance(item, dict) else {})
+        theories.append(
+            {
+                "text": row["text"].strip(),
+                "proves": row["proves"].strip(),
+                "disproves": row["disproves"].strip(),
+            }
+        )
+    return {
+        "requirements": str(case.get("requirements", "") or "").strip(),
+        "issue": str(case.get("issue", "") or "").strip(),
+        "diagram": diagram_source(case.get("diagram", "")),
+        "steps": steps_to_text(steps),
+        "theories": theories,
+    }
+
+
+def remember_saved_fields(case: dict):
+    st.session_state.saved_case_fields = saved_fields_from_case(case)
+
+
+def screen_fields() -> dict:
+    theories = []
+    for index in range(len(st.session_state.get("theories") or [])):
+        theories.append(
+            {
+                "text": str(st.session_state.get(f"theory_{index}", "") or "").strip(),
+                "proves": str(st.session_state.get(f"proves_{index}", "") or "").strip(),
+                "disproves": str(st.session_state.get(f"disproves_{index}", "") or "").strip(),
+            }
+        )
+    return {
+        "requirements": str(st.session_state.get("requirements", "") or "").strip(),
+        "issue": str(st.session_state.get("customer_issue", "") or "").strip(),
+        "diagram": diagram_source(st.session_state.get("diagram", "")),
+        "steps": steps_to_text(current_steps()),
+        "theories": theories,
+    }
+
+
+def fields_differ(saved: dict | None, current: dict) -> bool:
+    if not saved:
+        return False
+    for key in ("requirements", "issue", "diagram", "steps"):
+        if saved.get(key, "") != current.get(key, ""):
+            return True
+    saved_theories = saved.get("theories") or []
+    current_theories = current.get("theories") or []
+    if len(saved_theories) != len(current_theories):
+        return True
+    for saved_row, current_row in zip(saved_theories, current_theories):
+        for key in ("text", "proves", "disproves"):
+            if saved_row.get(key, "") != current_row.get(key, ""):
+                return True
+    return False
+
+
+def saved_border_keys(saved: dict | None, current: dict) -> list[str]:
+    if not saved:
+        return []
+    keys = []
+    named = (
+        ("requirements", "requirements"),
+        ("issue", "customer_issue"),
+        ("diagram", "diagram"),
+        ("steps", "steps_text"),
+    )
+    for field, widget in named:
+        text = current.get(field, "")
+        if text and text == saved.get(field, ""):
+            keys.append(widget)
+    for index, current_row in enumerate(current.get("theories") or []):
+        saved_rows = saved.get("theories") or []
+        saved_row = saved_rows[index] if index < len(saved_rows) else {}
+        for field, prefix in (("text", "theory"), ("proves", "proves"), ("disproves", "disproves")):
+            text = current_row.get(field, "")
+            if text and text == saved_row.get(field, ""):
+                keys.append(f"{prefix}_{index}")
+    return keys
+
+
+def show_saved_borders(keys: list[str]):
+    if not keys:
+        return
+    rules = [
+        f".st-key-{key} textarea {{ border: 2px solid #2e7d32 !important; outline: 2px solid #2e7d32 !important; }}"
+        for key in keys
+    ]
+    st.markdown(f"<style>{' '.join(rules)}</style>", unsafe_allow_html=True)
 
 
 def write_case_folder(case: dict, cases_dir: Path = CASES_DIR, previous: str = "") -> str:
@@ -957,8 +995,8 @@ def write_case_folder(case: dict, cases_dir: Path = CASES_DIR, previous: str = "
         "date": case_date,
         "requirements": case.get("requirements", ""),
         "issue": case.get("issue", ""),
+        "diagram": case.get("diagram", ""),
         "steps": case.get("steps", []),
-        "failures": case.get("failures", []),
         "theories": case.get("theories", []),
         "tables": case.get("tables", []),
     }
@@ -974,32 +1012,6 @@ def remove_indexed(list_key: str, index: int, prefixes: tuple[str, ...], read_ro
     for i, row in enumerate(rows):
         write_row(i, row)
     clear_indexed(prefixes, len(rows))
-
-
-def remove_line(list_key: str, index: int, prefix: str):
-    remove_indexed(
-        list_key,
-        index,
-        (prefix, f"remove_{prefix}"),
-        lambda i: str(st.session_state.get(f"{prefix}_{i}", "") or ""),
-        lambda i, row: st.session_state.__setitem__(f"{prefix}_{i}", row),
-    )
-
-
-def remove_failure(index: int):
-    remove_indexed(
-        "failures",
-        index,
-        ("failure", "failure_status", "remove_failure"),
-        lambda i: {
-            "text": str(st.session_state.get(f"failure_{i}", "") or ""),
-            "status": choice_label(st.session_state.get(f"failure_status_{i}", "No record"), _STEP_FROM, "No record"),
-        },
-        lambda i, row: (
-            st.session_state.__setitem__(f"failure_{i}", row["text"]),
-            st.session_state.__setitem__(f"failure_status_{i}", row["status"]),
-        ),
-    )
 
 
 def remove_theory(index: int):
@@ -1028,27 +1040,16 @@ def apply_case_state(case: dict):
     st.session_state.case_name = case.get("name", "")
     st.session_state.requirements = case.get("requirements", "")
     st.session_state.customer_issue = case.get("issue", "")
+    st.session_state.diagram = diagram_source(case.get("diagram", ""))
     steps = [str(item or "") for item in case.get("steps", [])]
-    failures = [
-        {
-            "text": str(item.get("text") or ""),
-            "status": choice_label(item.get("status"), _STEP_FROM, "No record"),
-        }
-        for item in case.get("failures", [])
-        if isinstance(item, dict)
-    ]
     theories = [clean_theory(item) for item in case.get("theories", [])]
     st.session_state.steps = [text.strip() for text in steps if text.strip()]
     st.session_state.steps_text = steps_to_text(st.session_state.steps)
-    st.session_state.failures = [{} for _ in failures]
     st.session_state.theories = [{} for _ in theories]
     st.session_state.case_files = list(case.get("tables", []))
     st.session_state.open_case_folder = case.get("folder", "")
     clear_indexed(("step",), 0)
-    for index, row in enumerate(failures):
-        st.session_state[f"failure_{index}"] = row["text"]
-        st.session_state[f"failure_status_{index}"] = row["status"]
-    clear_indexed(("failure", "failure_status"), len(failures))
+    clear_indexed(("failure", "failure_status"), 0)
     clear_indexed(("ask",), 0)
     for index, row in enumerate(theories):
         st.session_state[f"theory_{index}"] = row["text"]
@@ -1176,12 +1177,13 @@ def remember_case_table(df: pd.DataFrame, table_name: str, filtered: bool, note:
         "date": case_date,
         "requirements": case.get("requirements", ""),
         "issue": case["issue"],
+        "diagram": case.get("diagram", ""),
         "steps": case.get("steps", []),
-        "failures": case.get("failures", []),
         "theories": case["theories"],
         "tables": files,
     }
     (folder / "case.md").write_text(render_case_md(payload), encoding="utf-8")
+    remember_saved_fields(payload)
     st.success(f"Saved {file_name}")
 
 
@@ -1192,8 +1194,8 @@ def draft_from_state() -> dict:
         "name": case["name"],
         "requirements": case["requirements"],
         "issue": case["issue"],
+        "diagram": case.get("diagram", ""),
         "steps": case["steps"],
-        "failures": case["failures"],
         "theories": case["theories"],
     }
 
@@ -1230,7 +1232,10 @@ def open_case_choice(choice: str):
         }
     apply_case_state(parsed)
     if choice:
+        remember_saved_fields(parsed)
         absorb_case_data(choice)
+    else:
+        st.session_state.saved_case_fields = None
     queue_case_descriptions()
     st.session_state.case_choice = choice
     st.session_state.loaded_case = choice
@@ -1264,37 +1269,28 @@ def apply_draft(draft: dict):
         if not isinstance(item, dict):
             item = {}
         theories.append(clean_theory(item))
-    if any(key in draft for key in ("steps", "failures")):
+    if "steps" in draft:
         steps = [str(item or "") for item in draft.get("steps") or []]
-        failures = []
-        for item in draft.get("failures") or []:
-            if isinstance(item, dict):
-                failures.append(
-                    {
-                        "text": str(item.get("text") or ""),
-                        "status": choice_label(item.get("status"), _STEP_FROM, "No record"),
-                    }
-                )
-            elif str(item or "").strip():
-                failures.append({"text": str(item).strip(), "status": "No record"})
     else:
         steps = [
             str(item.get("text") or "")
             for item in draft.get("statements") or []
             if isinstance(item, dict) and str(item.get("text") or "").strip()
         ]
-        failures = []
     tables = []
+    diagram = str(draft.get("diagram") or "")
+    parsed = None
     if folder:
         parsed = parse_case_md((CASES_DIR / folder / "case.md").read_text(encoding="utf-8"))
         tables = list(parsed.get("tables") or [])
+        diagram = parsed.get("diagram", "")
     apply_case_state(
         {
             "name": str(draft.get("name") or ""),
             "requirements": str(draft.get("requirements") or ""),
             "issue": str(draft.get("issue") or ""),
+            "diagram": diagram,
             "steps": steps,
-            "failures": failures,
             "theories": theories,
             "tables": tables,
             "folder": folder,
@@ -1302,8 +1298,11 @@ def apply_draft(draft: dict):
     )
     st.session_state.case_choice = folder
     st.session_state.loaded_case = folder
-    if folder:
+    if parsed is not None:
+        remember_saved_fields(parsed)
         absorb_case_data(folder)
+    else:
+        st.session_state.saved_case_fields = None
     queue_case_descriptions()
 
 
@@ -1373,280 +1372,14 @@ def save_theory(index: int, theory: dict | None = None):
         "date": parsed.get("date") or case_date,
         "requirements": parsed.get("requirements", ""),
         "issue": parsed.get("issue", ""),
+        "diagram": parsed.get("diagram", ""),
         "steps": parsed.get("steps", []),
-        "failures": parsed.get("failures", []),
         "theories": theories,
         "tables": list(parsed.get("tables") or []),
     }
     (folder / "case.md").write_text(render_case_md(payload), encoding="utf-8")
+    remember_saved_fields(payload)
     st.success(f"Saved theory {index + 1}")
-
-
-PATH_STEPS = ("GPS", "Ingest", "Stored", "Customer map", "Webhook")
-PATH_OK = "OK"
-PATH_STOPPED = "Stopped"
-PATH_NONE = "No record"
-PATH_COLORS = {PATH_OK: "green", PATH_STOPPED: "red", PATH_NONE: "gray"}
-
-
-def path_table(name: str) -> pd.DataFrame | None:
-    frame = (st.session_state.get("tables") or {}).get(name)
-    if isinstance(frame, pd.DataFrame):
-        return frame
-    return None
-
-
-def path_cell(value) -> str:
-    try:
-        if pd.isna(value):
-            return ""
-    except (TypeError, ValueError):
-        pass
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value).strip()
-
-
-def path_device_rows(frame: pd.DataFrame | None, device_id: str) -> pd.DataFrame | None:
-    if frame is None or "device_id" not in frame.columns:
-        return None
-    return frame[frame["device_id"].map(path_cell) == device_id]
-
-
-def path_log_text(name: str) -> str | None:
-    frame = path_table(name)
-    if frame is None:
-        return None
-    if "text" not in frame.columns:
-        return ""
-    return "\n".join(frame["text"].map(path_cell))
-
-
-def judge_gps(device_id: str, positions: pd.DataFrame | None) -> str:
-    log = path_log_text(f"device-{device_id}.log")
-    if log is None:
-        if positions is not None and "sats" in positions.columns:
-            sats = pd.to_numeric(positions["sats"], errors="coerce")
-            if (sats > 0).any():
-                return PATH_OK
-        return PATH_NONE
-    if "fix=valid" in log:
-        return PATH_OK
-    if any("fix=" in line or re.search(r"\bgps\b", line) for line in log.splitlines()):
-        return PATH_STOPPED
-    return PATH_NONE
-
-
-def judge_ingest(device_id: str) -> str:
-    log = path_log_text("ingest.log")
-    if log is None:
-        device_log = path_log_text(f"device-{device_id}.log")
-        codes = [int(item) for item in re.findall(r"result=(\d+)", device_log or "")]
-    else:
-        codes = []
-        for line in log.splitlines():
-            if not re.search(rf"device={re.escape(device_id)}(?:\s|$)", line):
-                continue
-            found = re.search(r"status=(\d+)", line)
-            codes.append(int(found.group(1)) if found else -1)
-    if not codes:
-        return PATH_NONE
-    if all(code == 202 for code in codes):
-        return PATH_OK
-    return PATH_STOPPED
-
-
-def judge_map(device_id: str, positions: pd.DataFrame | None) -> str:
-    if positions is None or positions.empty or "recorded_at_utc" not in positions.columns:
-        return PATH_NONE
-    mapped = path_device_rows(path_table("customer-map.csv"), device_id)
-    if mapped is None or "recorded_at_utc" not in mapped.columns:
-        return PATH_NONE
-    latest = max(positions["recorded_at_utc"].map(path_cell))
-    times = set(mapped["recorded_at_utc"].map(path_cell))
-    if latest and latest in times:
-        return PATH_OK
-    return PATH_STOPPED
-
-
-def judge_webhook(device_id: str) -> tuple[str, pd.Series | None]:
-    rows = path_device_rows(path_table("webhooks.jsonl"), device_id)
-    if rows is None or rows.empty or "status" not in rows.columns:
-        return PATH_NONE, None
-    codes = pd.to_numeric(rows["status"], errors="coerce")
-    failed = rows[codes.isna() | (codes < 200) | (codes > 299)]
-    if failed.empty:
-        return PATH_OK, None
-    if "at_utc" in failed.columns:
-        failed = failed.sort_values("at_utc")
-    return PATH_STOPPED, failed.iloc[-1]
-
-
-def path_notes(device_row: pd.Series, device_id: str, statuses: list[str], webhook_row) -> str:
-    notes = []
-    if path_cell(device_row.get("status", "")) == "in_stock" and all(
-        status == PATH_NONE for status in statuses[:3]
-    ):
-        notes.append("In stock. Not powered.")
-    changes = path_device_rows(path_table("config-changes.csv"), device_id)
-    if changes is not None:
-        for _, row in changes.iterrows():
-            text = (
-                f"{path_cell(row.get('at_utc'))}: {path_cell(row.get('field'))} "
-                f"{path_cell(row.get('old_value'))} to {path_cell(row.get('new_value'))}."
-            )
-            comment = path_cell(row.get("comment"))
-            job = path_cell(row.get("job_id"))
-            if comment:
-                text += f" {comment}."
-            if job:
-                text += f" {job}."
-            notes.append(" ".join(text.split()))
-    if webhook_row is not None:
-        notes.append(
-            f"Webhook {path_cell(webhook_row.get('status'))} {path_cell(webhook_row.get('body'))}."
-        )
-    return " ".join(notes)
-
-
-def device_path_label(row: pd.Series) -> str:
-    parts = [path_cell(row.get("device_id"))]
-    unit = path_cell(row.get("unit_id"))
-    plate = path_cell(row.get("plate"))
-    if unit:
-        parts.append(f"unit {unit}")
-    if plate:
-        parts.append(plate)
-    return " · ".join(parts)
-
-
-FILE_STEPS = {
-    "gps": "gps",
-    "ingest": "ingest",
-    "stored": "stored",
-    "customer map": "map",
-    "webhook": "webhook",
-}
-
-
-def judge_named_step(name: str, device_id: str) -> str | None:
-    kind = FILE_STEPS.get(name.strip().lower())
-    if not kind or not device_id:
-        return None
-    positions = path_device_rows(path_table("positions.csv"), device_id)
-    if kind == "gps":
-        return judge_gps(device_id, positions)
-    if kind == "ingest":
-        return judge_ingest(device_id)
-    if kind == "stored":
-        if positions is None or positions.empty:
-            return PATH_NONE
-        return PATH_OK
-    if kind == "map":
-        return judge_map(device_id, positions)
-    status, _row = judge_webhook(device_id)
-    return status
-
-
-def step_diagram_status(name: str, chosen: str, device_id: str) -> str:
-    label = choice_label(chosen, _STEP_FROM, PATH_NONE)
-    if label != PATH_NONE:
-        return label
-    judged = judge_named_step(name, device_id)
-    return judged or PATH_NONE
-
-
-def render_data_path():
-    if not st.session_state.get("open_case_folder"):
-        return
-    with st.expander("Data path"):
-        named = [
-            index
-            for index in range(len(st.session_state.failures))
-            if str(st.session_state.get(f"failure_{index}", "") or "").strip()
-        ]
-        if not named:
-            st.caption("Add a possible failure first.")
-            return
-        steps = []
-        for index in named:
-            name = str(st.session_state.get(f"failure_{index}", "") or "").strip()
-            status = st.selectbox(name, STEP_LABELS, key=f"failure_status_{index}")
-            steps.append((name, status))
-        device_id = ""
-        named = any(name.strip().lower() in FILE_STEPS for name, _status in steps)
-        devices = path_table("devices.csv")
-        device_row = None
-        if named and devices is not None and "device_id" in devices.columns and not devices.empty:
-            options = [path_cell(value) for value in devices["device_id"] if path_cell(value)]
-            labels = {
-                path_cell(row.get("device_id")): device_path_label(row)
-                for _, row in devices.iterrows()
-                if path_cell(row.get("device_id"))
-            }
-            if options:
-                if st.session_state.get("data_path_device") not in options:
-                    st.session_state.pop("data_path_device", None)
-                device_id = st.selectbox(
-                    "Device",
-                    options,
-                    format_func=lambda value: labels.get(value, value),
-                    key="data_path_device",
-                )
-                device_row = devices[devices["device_id"].map(path_cell) == device_id].iloc[0]
-        statuses = [step_diagram_status(name, chosen, device_id) for name, chosen in steps]
-        badges = st.container(horizontal=True)
-        for (name, _chosen), status in zip(steps, statuses):
-            badges.badge(f"{name}: {status}", color=PATH_COLORS[status])
-        lines = ["flowchart LR"]
-        node_ids = [f"step{index}" for index in range(len(steps))]
-        for node_id, (name, _chosen), status in zip(node_ids, steps, statuses):
-            label = f"{name}: {status}".replace('"', "'")
-            lines.append(f'  {node_id}["{label}"]')
-        for left, right in zip(node_ids, node_ids[1:]):
-            lines.append(f"  {left} --> {right}")
-        stopped = next((name for (name, _chosen), status in zip(steps, statuses) if status == PATH_STOPPED), None)
-        title = device_id or "Network"
-        alt = f"{title} path, first stop at {stopped}" if stopped else f"{title} path, no stopped step"
-        st.mermaid_chart("\n".join(lines), alt=alt)
-        watched = {"gps", "ingest", "stored"}
-        present = {name.strip().lower() for name, _chosen in steps}
-        if device_row is not None and watched <= present:
-            by_name = {
-                name.strip().lower(): step_diagram_status(name, chosen, device_id)
-                for name, chosen in steps
-            }
-            ordered = [by_name[name] for name in ("gps", "ingest", "stored")]
-            webhook_row = None
-            if any(name.strip().lower() == "webhook" and status == PATH_STOPPED for (name, _chosen), status in zip(steps, statuses)):
-                _status, webhook_row = judge_webhook(device_id)
-            note = path_notes(device_row, device_id, ordered[:3], webhook_row)
-            if note:
-                st.caption(note)
-
-
-def render_line_list(title: str, list_key: str, prefix: str, add_label: str, item_label: str, remover=None):
-    pending = f"pending_remove_{prefix}"
-    if pending in st.session_state:
-        index = st.session_state.pop(pending)
-        if remover:
-            remover(index)
-        else:
-            remove_line(list_key, index, prefix)
-        queue_draft_replace()
-    st.markdown(f"**{title}**")
-    if st.button(add_label):
-        st.session_state[list_key].append({})
-        queue_draft_replace()
-        st.rerun()
-    for index in range(len(st.session_state[list_key])):
-        fields, actions = st.columns([5, 1], vertical_alignment="bottom")
-        with fields:
-            st.text_input(f"{item_label} {index + 1}", key=f"{prefix}_{index}")
-        with actions:
-            if st.button("Remove", key=f"remove_{prefix}_{index}"):
-                st.session_state[pending] = index
-                st.rerun()
 
 
 def render_investigation():
@@ -1667,11 +1400,25 @@ def render_investigation():
         st.session_state.lookup_token = str(serial)
         st.rerun()
     case_row.text_input("Case name", key="case_name")
-    if st.button("Save case"):
-        previous = st.session_state.get("open_case_folder", "")
+    folder_name = st.session_state.get("open_case_folder", "")
+    saved = st.session_state.get("saved_case_fields")
+    if folder_name and saved is None and (CASES_DIR / folder_name / "case.md").is_file():
+        saved = saved_fields_from_case(
+            parse_case_md((CASES_DIR / folder_name / "case.md").read_text(encoding="utf-8"))
+        )
+        st.session_state.saved_case_fields = saved
+    current = screen_fields()
+    updates_ready = bool(folder_name) and fields_differ(saved, current)
+    if st.button(
+        "Apply Updates" if updates_ready else "Save case",
+        type="primary" if updates_ready else "secondary",
+        key="save_case",
+    ):
+        previous = folder_name
         try:
+            written = case_from_state()
             folder_name = write_case_folder(
-                case_from_state(),
+                written,
                 previous=previous,
             )
         except ValueError as exc:
@@ -1682,13 +1429,24 @@ def render_investigation():
             st.session_state.open_case_folder = folder_name
             st.session_state.loaded_case = folder_name
             st.session_state.pending_case_choice = folder_name
+            remember_saved_fields(written)
             if old_name != new_name:
                 queue_case_descriptions()
             queue_draft_replace(None if previous == folder_name else previous)
             st.success(f"Saved {folder_name}")
             st.rerun()
+    show_saved_borders(saved_border_keys(saved, current))
     requirements = st.text_area("Requirements", key="requirements")
     issue = st.text_area("Customer issue", key="customer_issue")
+    diagram = st.text_area(
+        "Diagram",
+        key="diagram",
+        height="content",
+        placeholder="flowchart LR\n  Device --> Ingest",
+    )
+    diagram_body = diagram_source(diagram or "")
+    if diagram_body:
+        st.mermaid_chart(diagram_body)
     if "pending_steps_text" in st.session_state:
         st.session_state.steps_text = st.session_state.pop("pending_steps_text")
     elif "steps_text" not in st.session_state:
@@ -1699,8 +1457,7 @@ def render_investigation():
         st.session_state.pending_steps_text = steps_canonical
         st.rerun()
     st.session_state.steps = steps_from_text(steps_body or "")
-    render_line_list("Possible failures", "failures", "failure", "Add failure", "Failure", remove_failure)
-    lists_ready = bool(st.session_state.steps or st.session_state.failures)
+    lists_ready = bool(st.session_state.steps)
     if lists_ready:
         case_folder = st.session_state.get("open_case_folder", "")
         with st.expander("Add data"):
@@ -1778,7 +1535,6 @@ def render_investigation():
         st.info(f"{names} disproved")
     if st.session_state.theories and len(proved) + len(disproved) < len(st.session_state.theories):
         st.info("Issue open. A theory stays open until it is proved or disproved.")
-    render_data_path()
 
 
 def main():
@@ -1790,7 +1546,7 @@ def main():
         if "pending_folder" in st.session_state:
             st.session_state.folder_path = st.session_state.pop("pending_folder")
             st.session_state.load_now = st.session_state.pop("pending_mode", "replace")
-        folder = st.text_input("Folder", key="folder_path")
+        folder = st.text_input("Folder", key="folder_path", placeholder="Load case folder")
         browse_col, add_col = st.columns(2)
         if browse_col.button("Browse"):
             try:
@@ -1813,9 +1569,30 @@ def main():
                     st.session_state.pending_mode = "add"
             st.rerun()
         load_now = st.session_state.pop("load_now", None)
-        if st.button("Load", type="primary"):
-            load_now = "replace"
+        folder_ready = bool(folder.strip())
+        prompt = st.session_state.get("load_prompt")
+        if prompt == "path" or (prompt == "replace" and not folder_ready):
+            st.session_state.pop("load_prompt", None)
+            prompt = None
+        if folder_ready and st.button("Load", type="primary", key="load_tables"):
+            if st.session_state.tables:
+                st.session_state.load_prompt = "replace"
+                prompt = "replace"
+            else:
+                st.session_state.pop("load_prompt", None)
+                prompt = None
+                load_now = "replace"
+        if prompt == "replace":
+            st.warning("Do you want to replace the tables already loaded?")
+            with st.container(horizontal=True):
+                if st.button("Replace", key="confirm_replace"):
+                    st.session_state.pop("load_prompt", None)
+                    load_now = "replace"
+                if st.button("Cancel", key="cancel_replace"):
+                    st.session_state.pop("load_prompt", None)
+                    st.rerun()
         if load_now:
+            st.session_state.pop("load_prompt", None)
             store_loaded(folder, replace=load_now != "add")
         if st.session_state.skipped:
             st.caption("Skipped")
