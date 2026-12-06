@@ -1,7 +1,12 @@
+import colorsys
 import csv
+import html
 import io
 import json
 import re
+import urllib.error
+import urllib.request
+import zlib
 from datetime import date
 from pathlib import Path
 
@@ -127,9 +132,10 @@ export default function (component) {
     const name = control("case_name")
     const issue = control("customer_issue")
     const requirements = widgetText("requirements")
-    const diagram = widgetText("diagram")
+    const connections = widgetText("connections")
+    const sequence = widgetText("sequence")
     const theories = readTheories()
-    if (!name && !issue && requirements === null && diagram === null && !theories) return
+    if (!name && !issue && requirements === null && connections === null && sequence === null && !theories) return
     const folder = window.__caseDraftFolder || ""
     const store = readStore()
     const previous = store.cases[folder] || {}
@@ -138,7 +144,8 @@ export default function (component) {
       name: name ? name.value : "",
       issue: issue ? issue.value : "",
       requirements: requirements === null ? (previous.requirements || "") : requirements,
-      diagram: diagram === null ? (previous.diagram || "") : diagram,
+      connections: connections === null ? (previous.connections || "") : connections,
+      sequence: sequence === null ? (previous.sequence || previous.diagram || "") : sequence,
       steps: readSteps() || previous.steps || [],
       theories: theories || previous.theories || [],
     }
@@ -156,7 +163,7 @@ export default function (component) {
   }
 
   window.__caseDraftSend = setTriggerValue
-  if (window.__caseDraftListenerVersion !== 12) {
+  if (window.__caseDraftListenerVersion !== 13) {
     if (window.__caseDraftOnEdit) {
       document.removeEventListener("input", window.__caseDraftOnEdit, true)
       document.removeEventListener("change", window.__caseDraftOnEdit, true)
@@ -164,11 +171,11 @@ export default function (component) {
     if (window.__caseDraftOnSave) {
       document.removeEventListener("click", window.__caseDraftOnSave, true)
     }
-    window.__caseDraftListenerVersion = 12
+    window.__caseDraftListenerVersion = 13
     window.__caseDraftOnEdit = (event) => {
       const key = fieldKey(event.target)
       if (
-        key === "case_name" || key === "customer_issue" || key === "requirements" || key === "diagram" || key === "steps_text"
+        key === "case_name" || key === "customer_issue" || key === "requirements" || key === "connections" || key === "sequence" || key === "steps_text"
         || /^(theory|proves|disproves|outcome)_\d+$/.test(key)
       ) {
         writeFromDom()
@@ -241,6 +248,34 @@ _CASE_DRAFT = st.components.v2.component(
     html="<div></div>",
     css=":host { display: none; }",
     js=_CASE_DRAFT_JS,
+)
+
+_VEHICLE_COLOR_JS = r"""
+export default function (component) {
+  const colors = (component.data && component.data.colors) || {}
+  const paint = () => {
+    document.querySelectorAll("[role=option]").forEach((el) => {
+      const name = (el.textContent || "").trim()
+      const color = colors[name]
+      if (!color) return
+      el.style.color = color
+      el.querySelectorAll("*").forEach((child) => {
+        child.style.color = color
+      })
+    })
+  }
+  paint()
+  if (window.__vehicleColorObserver) window.__vehicleColorObserver.disconnect()
+  window.__vehicleColorObserver = new MutationObserver(paint)
+  window.__vehicleColorObserver.observe(document.body, { childList: true, subtree: true })
+}
+"""
+
+_VEHICLE_COLOR = st.components.v2.component(
+    "vehicle_colors",
+    html="<div></div>",
+    css=":host { display: none; }",
+    js=_VEHICLE_COLOR_JS,
 )
 
 
@@ -484,6 +519,80 @@ def safe_filename(name: str) -> str:
     return cleaned or "table"
 
 
+def _json_object_line(line: str) -> bool:
+    try:
+        value = json.loads(line)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(value, dict)
+
+
+def api_table_body(body: bytes, content_type: str) -> tuple[str, str]:
+    """Return a table suffix and file text, or raise ValueError."""
+    try:
+        text = body.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("The response was not text.") from exc
+    stripped = text.strip()
+    if not stripped:
+        raise ValueError("The response was empty.")
+    try:
+        data = json.loads(stripped)
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, list):
+        return ".json", json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    if isinstance(data, dict):
+        lists = [value for value in data.values() if isinstance(value, list)]
+        if len(lists) == 1 and all(isinstance(item, dict) for item in lists[0]):
+            return ".json", json.dumps(lists[0], ensure_ascii=False, indent=2) + "\n"
+        return ".json", json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    lines = [line.strip() for line in stripped.splitlines() if line.strip() and not line.strip().startswith("#")]
+    if lines and all(_json_object_line(line) for line in lines):
+        return ".jsonl", "\n".join(lines) + "\n"
+    if "csv" in content_type.lower() or (stripped.splitlines() and "," in stripped.splitlines()[0]):
+        return ".csv", text if text.endswith("\n") else text + "\n"
+    raise ValueError("The response is not a table.")
+
+
+def api_save_name(name: str, suffix: str) -> str:
+    cleaned = safe_filename(name)
+    stem = Path(cleaned)
+    if stem.suffix.lower() in {".csv", ".json", ".jsonl"}:
+        return f"{stem.stem}{suffix}"
+    return f"{cleaned}{suffix}"
+
+
+def fetch_api_response(url: str, header_name: str, header_value: str) -> tuple[int, str]:
+    """Return the status code and response text. Raise ValueError when the request does not return."""
+    headers = {
+        "Accept": "application/json, text/csv, application/x-ndjson, */*",
+        "User-Agent": "Mozilla/5.0",
+    }
+    if header_name or header_value:
+        if not header_name or not header_value:
+            raise ValueError("Enter both the header name and the header value.")
+        if header_name.lower() == "user-agent":
+            headers["User-Agent"] = header_value
+        else:
+            headers[header_name] = header_value
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = response.read()
+            status = response.status
+    except urllib.error.HTTPError as exc:
+        payload = exc.read()
+        status = exc.code
+    except urllib.error.URLError as exc:
+        raise ValueError(f"Could not reach the API. {exc.reason}") from exc
+    try:
+        text = payload.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("The response was not text.") from exc
+    return status, text
+
+
 def save_merged_table(name: str, df: pd.DataFrame) -> Path | None:
     folder = open_case_dir()
     if folder is None or not (folder / "case.md").is_file():
@@ -602,6 +711,186 @@ def diagram_source(text: str) -> str:
     return "\n".join(lines).strip()
 
 
+def mermaid_section(lines: list[str], heading: str, source: str):
+    lines.extend([f"## {heading}", ""])
+    body = diagram_source(source)
+    if body:
+        lines.extend(["```mermaid", body, "```", ""])
+
+
+def column_named(frame: pd.DataFrame, names: tuple[str, ...]) -> str | None:
+    lookup = {str(column).strip().lower(): column for column in frame.columns}
+    for name in names:
+        if name in lookup:
+            return lookup[name]
+    return None
+
+
+def location_table_names() -> list[str]:
+    names = []
+    for name, frame in (st.session_state.get("tables") or {}).items():
+        if column_named(frame, ("lat", "latitude")) and column_named(frame, ("lon", "lng", "longitude")):
+            names.append(name)
+    return names
+
+
+TRACK_COLORS = (
+    ([33, 150, 243, 220], "blue"),
+    ([245, 124, 0, 220], "orange"),
+    ([46, 125, 50, 220], "green"),
+    ([156, 39, 176, 220], "purple"),
+    ([0, 150, 136, 220], "teal"),
+)
+
+
+def vehicle_color(index: int, label: str) -> tuple[list[int], str]:
+    """Return the track color for one vehicle. The first five are named; later ones keep a hue from the id."""
+    if index < len(TRACK_COLORS):
+        return TRACK_COLORS[index]
+    hue = (zlib.crc32(label.encode("utf-8")) % 360) / 360
+    red, green, blue = colorsys.hsv_to_rgb(hue, 0.65, 0.75)
+    return [round(red * 255), round(green * 255), round(blue * 255), 220], ""
+
+
+def vehicle_color_css(labels: list[str]) -> str:
+    rules = []
+    for index, label in enumerate(labels):
+        color, _name = vehicle_color(index, label)
+        hex_color = f"#{color[0]:02x}{color[1]:02x}{color[2]:02x}"
+        safe = label.replace("\\", "\\\\").replace('"', '\\"')
+        rules.append(
+            ".st-key-gps_vehicle_colors :has(> button[aria-label=\"Remove "
+            f'{safe}"]) {{ background: {hex_color} !important; }}'
+        )
+        rules.append(
+            ".st-key-gps_vehicle_colors button[aria-label=\"Remove "
+            f'{safe}"], .st-key-gps_vehicle_colors :has(> button[aria-label="Remove {safe}"]) * '
+            "{ color: #fff !important; }"
+        )
+        rules.append(
+            f'.st-key-gps_vehicle_colors [role="option"][aria-label="{safe}"], '
+            f'.st-key-gps_vehicle_colors [role="option"][data-key="{safe}"] '
+            f"{{ color: {hex_color} !important; }}"
+        )
+    return " ".join(rules)
+
+
+def show_gps_map():
+    st.markdown("**GPS tracking**")
+    names = location_table_names()
+    if not names:
+        st.caption("No locations are loaded.")
+        return
+    preferred = next((name for name in names if "position" in name.lower()), names[0])
+    if st.session_state.get("gps_table") not in names:
+        st.session_state.gps_table = preferred
+    selected = st.selectbox("Location table", names, key="gps_table")
+    frame = st.session_state.tables[selected]
+    lat_col = column_named(frame, ("lat", "latitude"))
+    lon_col = column_named(frame, ("lon", "lng", "longitude"))
+    points = frame.copy()
+    points[lat_col] = pd.to_numeric(points[lat_col], errors="coerce")
+    points[lon_col] = pd.to_numeric(points[lon_col], errors="coerce")
+    points = points.dropna(subset=[lat_col, lon_col])
+    if points.empty:
+        st.caption("No locations are loaded.")
+        return
+    time_col = column_named(points, ("recorded_at_utc",))
+    group_col = column_named(points, ("unit_id", "device_id"))
+    if group_col is None:
+        groups = [("track", points.sort_values(time_col) if time_col else points)]
+    else:
+        groups = []
+        for label, group in points.groupby(group_col, sort=False):
+            if time_col:
+                group = group.sort_values(time_col)
+            groups.append((label, group))
+    labels = [str(label) for label, _group in groups]
+    vehicle_key = f"gps_vehicles_{selected}"
+    if vehicle_key not in st.session_state:
+        st.session_state[vehicle_key] = labels
+    else:
+        st.session_state[vehicle_key] = [item for item in st.session_state[vehicle_key] if item in labels]
+    st.markdown(
+        f"<style>{vehicle_color_css(labels)}</style>",
+        unsafe_allow_html=True,
+    )
+    color_map = {}
+    for index, label in enumerate(labels):
+        color, _name = vehicle_color(index, label)
+        color_map[label] = f"#{color[0]:02x}{color[1]:02x}{color[2]:02x}"
+    _VEHICLE_COLOR(data={"colors": color_map}, key="vehicle_color_paint", height=0)
+    with st.container(key="gps_vehicle_colors"):
+        chosen = set(st.multiselect("Vehicles", labels, key=vehicle_key))
+    visible = [(index, label, group) for index, (label, group) in enumerate(groups) if str(label) in chosen]
+    if not visible:
+        st.caption("No vehicles selected.")
+        return
+    path_rows = []
+    point_rows = []
+    legend = []
+    visible_points = []
+    for index, label, group in visible:
+        color, color_name = vehicle_color(index, str(label))
+        legend.append(f"{label} in {color_name}" if color_name else str(label))
+        path = [[float(row[lon_col]), float(row[lat_col])] for _, row in group.iterrows()]
+        path_rows.append({"name": str(label), "path": path, "color": color})
+        visible_points.append(group)
+        for _, row in group.iterrows():
+            point_rows.append(
+                {"name": str(label), "position": [float(row[lon_col]), float(row[lat_col])], "color": color}
+            )
+    shown = pd.concat(visible_points)
+    st.caption(", ".join(legend))
+    try:
+        import pydeck as pdk
+    except ImportError:
+        st.error("The map library is not installed.")
+        return
+    span = max(
+        float(shown[lat_col].max() - shown[lat_col].min()),
+        float(shown[lon_col].max() - shown[lon_col].min()),
+    )
+    zoom = 12 if span < 0.05 else 11 if span < 0.2 else 10 if span < 0.5 else 9 if span < 1 else 8
+    deck = pdk.Deck(
+        map_provider="carto",
+        map_style="light",
+        initial_view_state=pdk.ViewState(
+            latitude=float(shown[lat_col].mean()),
+            longitude=float(shown[lon_col].mean()),
+            zoom=zoom,
+        ),
+        layers=[
+            pdk.Layer(
+                "PathLayer",
+                data=path_rows,
+                get_path="path",
+                get_color="color",
+                width_min_pixels=3,
+                pickable=True,
+            ),
+            pdk.Layer(
+                "ScatterplotLayer",
+                data=point_rows,
+                get_position="position",
+                get_fill_color="color",
+                get_radius=40,
+                radius_min_pixels=4,
+                pickable=True,
+            ),
+        ],
+        tooltip={"text": "{name}"},
+    )
+    st.pydeck_chart(deck)
+
+
+def show_diagram(label: str, key: str, placeholder: str):
+    text = st.text_area(label, key=key, height="content", placeholder=placeholder)
+    body = diagram_source(text or "")
+    if body:
+        st.mermaid_chart(body)
+
+
 def theory_outcome(item: dict) -> str:
     if item.get("fixes") is True:
         return "proved"
@@ -639,12 +928,9 @@ def render_case_md(case: dict) -> str:
         "",
         case.get("issue", "").strip(),
         "",
-        "## Diagram",
-        "",
     ]
-    diagram = diagram_source(case.get("diagram", ""))
-    if diagram:
-        lines.extend(["```mermaid", diagram, "```", ""])
+    mermaid_section(lines, "Devices and connections", case.get("connections", ""))
+    mermaid_section(lines, "Sequence of events", case.get("sequence", ""))
     lines.extend(["## Steps", ""])
     for item in case.get("steps", []):
         text = str(item or "").strip()
@@ -684,7 +970,8 @@ def parse_case_md(text: str) -> dict:
     date_value = ""
     requirements = ""
     issue = ""
-    diagram = ""
+    connections = ""
+    sequence = ""
     steps = []
     theories = []
     tables = []
@@ -699,14 +986,16 @@ def parse_case_md(text: str) -> dict:
             current = None
 
     def close_section():
-        nonlocal requirements, issue, diagram, current
+        nonlocal requirements, issue, connections, sequence, current
         body = "\n".join(buf).strip()
         if section == "requirements":
             requirements = body
         elif section == "issue":
             issue = body
-        elif section == "diagram":
-            diagram = diagram_source(body)
+        elif section == "connections":
+            connections = diagram_source(body)
+        elif section == "sequence":
+            sequence = diagram_source(body)
         elif section == "theory" and current is not None:
             current["text"] = body
         elif section == "proves" and current is not None:
@@ -728,8 +1017,12 @@ def parse_case_md(text: str) -> dict:
                 section = "requirements"
             elif heading == "Customer issue":
                 section = "issue"
-            elif heading == "Diagram":
-                section = "diagram"
+            elif heading == "Devices and connections":
+                section = "connections"
+            elif heading in {"Sequence of events", "Diagram"}:
+                section = "sequence"
+            elif heading == "GPS tracking":
+                section = "ignored"
             elif heading in {"Analysis reply", "Analysis", "Mentioned", "Network", "Ask", "Required data", "Failures"}:
                 section = "ignored"
             elif heading == "Steps":
@@ -769,7 +1062,7 @@ def parse_case_md(text: str) -> dict:
                     rows = int(token[0])
             tables.append({"file": parts[0] if parts else "", "rows": rows, "note": parts[2] if len(parts) > 2 else ""})
             continue
-        if section in {"requirements", "issue", "diagram", "theory", "proves", "disproves", "evidence"}:
+        if section in {"requirements", "issue", "connections", "sequence", "theory", "proves", "disproves", "evidence"}:
             buf.append(line)
     close_section()
     finish_theory()
@@ -778,7 +1071,8 @@ def parse_case_md(text: str) -> dict:
         "date": date_value,
         "requirements": requirements,
         "issue": issue,
-        "diagram": diagram,
+        "connections": connections,
+        "sequence": sequence,
         "steps": steps,
         "theories": theories,
         "tables": tables,
@@ -846,7 +1140,8 @@ def case_from_state() -> dict:
         "saved_name": saved_name,
         "requirements": st.session_state.get("requirements", ""),
         "issue": st.session_state.get("customer_issue", ""),
-        "diagram": st.session_state.get("diagram", ""),
+        "connections": st.session_state.get("connections", ""),
+        "sequence": st.session_state.get("sequence", ""),
         "steps": steps,
         "theories": theories,
         "tables": list(st.session_state.get("case_files") or []),
@@ -868,7 +1163,8 @@ def saved_fields_from_case(case: dict) -> dict:
     return {
         "requirements": str(case.get("requirements", "") or "").strip(),
         "issue": str(case.get("issue", "") or "").strip(),
-        "diagram": diagram_source(case.get("diagram", "")),
+        "connections": diagram_source(case.get("connections", "")),
+        "sequence": diagram_source(case.get("sequence") or case.get("diagram", "")),
         "steps": steps_to_text(steps),
         "theories": theories,
     }
@@ -891,7 +1187,8 @@ def screen_fields() -> dict:
     return {
         "requirements": str(st.session_state.get("requirements", "") or "").strip(),
         "issue": str(st.session_state.get("customer_issue", "") or "").strip(),
-        "diagram": diagram_source(st.session_state.get("diagram", "")),
+        "connections": diagram_source(st.session_state.get("connections", "")),
+        "sequence": diagram_source(st.session_state.get("sequence", "")),
         "steps": steps_to_text(current_steps()),
         "theories": theories,
     }
@@ -900,7 +1197,7 @@ def screen_fields() -> dict:
 def fields_differ(saved: dict | None, current: dict) -> bool:
     if not saved:
         return False
-    for key in ("requirements", "issue", "diagram", "steps"):
+    for key in ("requirements", "issue", "connections", "sequence", "steps"):
         if saved.get(key, "") != current.get(key, ""):
             return True
     saved_theories = saved.get("theories") or []
@@ -921,7 +1218,8 @@ def saved_border_keys(saved: dict | None, current: dict) -> list[str]:
     named = (
         ("requirements", "requirements"),
         ("issue", "customer_issue"),
-        ("diagram", "diagram"),
+        ("connections", "connections"),
+        ("sequence", "sequence"),
         ("steps", "steps_text"),
     )
     for field, widget in named:
@@ -995,7 +1293,8 @@ def write_case_folder(case: dict, cases_dir: Path = CASES_DIR, previous: str = "
         "date": case_date,
         "requirements": case.get("requirements", ""),
         "issue": case.get("issue", ""),
-        "diagram": case.get("diagram", ""),
+        "connections": case.get("connections", ""),
+        "sequence": case.get("sequence") or case.get("diagram", ""),
         "steps": case.get("steps", []),
         "theories": case.get("theories", []),
         "tables": case.get("tables", []),
@@ -1040,7 +1339,8 @@ def apply_case_state(case: dict):
     st.session_state.case_name = case.get("name", "")
     st.session_state.requirements = case.get("requirements", "")
     st.session_state.customer_issue = case.get("issue", "")
-    st.session_state.diagram = diagram_source(case.get("diagram", ""))
+    st.session_state.connections = diagram_source(case.get("connections", ""))
+    st.session_state.sequence = diagram_source(case.get("sequence") or case.get("diagram", ""))
     steps = [str(item or "") for item in case.get("steps", [])]
     theories = [clean_theory(item) for item in case.get("theories", [])]
     st.session_state.steps = [text.strip() for text in steps if text.strip()]
@@ -1177,7 +1477,8 @@ def remember_case_table(df: pd.DataFrame, table_name: str, filtered: bool, note:
         "date": case_date,
         "requirements": case.get("requirements", ""),
         "issue": case["issue"],
-        "diagram": case.get("diagram", ""),
+        "connections": case.get("connections", ""),
+        "sequence": case.get("sequence", ""),
         "steps": case.get("steps", []),
         "theories": case["theories"],
         "tables": files,
@@ -1194,7 +1495,8 @@ def draft_from_state() -> dict:
         "name": case["name"],
         "requirements": case["requirements"],
         "issue": case["issue"],
-        "diagram": case.get("diagram", ""),
+        "connections": case.get("connections", ""),
+        "sequence": case.get("sequence", ""),
         "steps": case["steps"],
         "theories": case["theories"],
     }
@@ -1278,18 +1580,22 @@ def apply_draft(draft: dict):
             if isinstance(item, dict) and str(item.get("text") or "").strip()
         ]
     tables = []
-    diagram = str(draft.get("diagram") or "")
+    connections = str(draft.get("connections") or "")
+    sequence = str(draft.get("sequence") or draft.get("diagram") or "")
     parsed = None
     if folder:
         parsed = parse_case_md((CASES_DIR / folder / "case.md").read_text(encoding="utf-8"))
         tables = list(parsed.get("tables") or [])
-        diagram = parsed.get("diagram", "")
+        connections = parsed.get("connections", "")
+        sequence = parsed.get("sequence", "")
+        theories = [clean_theory(item) for item in parsed.get("theories") or []]
     apply_case_state(
         {
             "name": str(draft.get("name") or ""),
             "requirements": str(draft.get("requirements") or ""),
             "issue": str(draft.get("issue") or ""),
-            "diagram": diagram,
+            "connections": connections,
+            "sequence": sequence,
             "steps": steps,
             "theories": theories,
             "tables": tables,
@@ -1372,7 +1678,8 @@ def save_theory(index: int, theory: dict | None = None):
         "date": parsed.get("date") or case_date,
         "requirements": parsed.get("requirements", ""),
         "issue": parsed.get("issue", ""),
-        "diagram": parsed.get("diagram", ""),
+        "connections": parsed.get("connections", ""),
+        "sequence": parsed.get("sequence", ""),
         "steps": parsed.get("steps", []),
         "theories": theories,
         "tables": list(parsed.get("tables") or []),
@@ -1438,15 +1745,17 @@ def render_investigation():
     show_saved_borders(saved_border_keys(saved, current))
     requirements = st.text_area("Requirements", key="requirements")
     issue = st.text_area("Customer issue", key="customer_issue")
-    diagram = st.text_area(
-        "Diagram",
-        key="diagram",
-        height="content",
-        placeholder="flowchart LR\n  Device --> Ingest",
+    show_diagram(
+        "Devices and connections",
+        "connections",
+        "flowchart LR\n  Device --> Server",
     )
-    diagram_body = diagram_source(diagram or "")
-    if diagram_body:
-        st.mermaid_chart(diagram_body)
+    show_gps_map()
+    show_diagram(
+        "Sequence of events",
+        "sequence",
+        "flowchart TD\n  Job --> Result",
+    )
     if "pending_steps_text" in st.session_state:
         st.session_state.steps_text = st.session_state.pop("pending_steps_text")
     elif "steps_text" not in st.session_state:
@@ -1457,46 +1766,95 @@ def render_investigation():
         st.session_state.pending_steps_text = steps_canonical
         st.rerun()
     st.session_state.steps = steps_from_text(steps_body or "")
-    lists_ready = bool(st.session_state.steps)
-    if lists_ready:
-        case_folder = st.session_state.get("open_case_folder", "")
-        with st.expander("Add data"):
-            if not case_folder:
-                st.caption("Save the case first.")
-            else:
-                data_dir = CASES_DIR / case_folder / "data"
-                st.caption(str(data_dir))
-                uploads = st.file_uploader("Upload data", accept_multiple_files=True, key="data_uploads")
-                if st.button("Save uploads"):
-                    if not uploads:
-                        st.error("Choose at least one file.")
-                    else:
-                        data_dir.mkdir(parents=True, exist_ok=True)
-                        for uploaded in uploads:
-                            (data_dir / uploaded.name).write_bytes(uploaded.getvalue())
-                        count = absorb_case_data(case_folder)
-                        st.success(f"Saved {len(uploads)} files. Loaded {count} tables.")
-                st.text_input("Pasted file name", key="paste_name")
-                st.text_area("Paste file text", key="paste_body", height=68)
-                if st.button("Save pasted file"):
-                    paste_name = st.session_state.get("paste_name", "").strip()
-                    if not paste_name:
-                        st.error("Name the file, including its extension.")
-                    else:
-                        data_dir.mkdir(parents=True, exist_ok=True)
-                        (data_dir / safe_filename(paste_name)).write_text(
-                            st.session_state.get("paste_body", ""),
-                            encoding="utf-8",
-                        )
-                        if Path(paste_name).suffix.lower() in SUPPORTED:
-                            absorb_case_data(case_folder)
-                        st.success(f"Saved {safe_filename(paste_name)}")
-                if st.button("Reload data"):
+    case_folder = st.session_state.get("open_case_folder", "")
+    if case_folder:
+        st.markdown(
+            "<style>.st-key-add_data { background: #e8f1fb; border-radius: 8px; padding: 0.4rem 0.6rem 0.6rem 0.6rem; }</style>",
+            unsafe_allow_html=True,
+        )
+        with st.expander("Add data", key="add_data"):
+            data_dir = CASES_DIR / case_folder / "data"
+            st.caption(str(data_dir))
+            uploads = st.file_uploader("Upload data", accept_multiple_files=True, key="data_uploads")
+            if st.button("Save uploads"):
+                if not uploads:
+                    st.error("Choose at least one file.")
+                else:
+                    data_dir.mkdir(parents=True, exist_ok=True)
+                    for uploaded in uploads:
+                        (data_dir / uploaded.name).write_bytes(uploaded.getvalue())
                     count = absorb_case_data(case_folder)
-                    st.success(f"Loaded {count} tables from data.")
+                    st.success(f"Saved {len(uploads)} files. Loaded {count} tables.")
+            st.text_input("Pasted file name", key="paste_name")
+            st.text_area("Paste file text", key="paste_body", height=68)
+            if st.button("Save pasted file"):
+                paste_name = st.session_state.get("paste_name", "").strip()
+                if not paste_name:
+                    st.error("Name the file, including its extension.")
+                else:
+                    data_dir.mkdir(parents=True, exist_ok=True)
+                    (data_dir / safe_filename(paste_name)).write_text(
+                        st.session_state.get("paste_body", ""),
+                        encoding="utf-8",
+                    )
+                    if Path(paste_name).suffix.lower() in SUPPORTED:
+                        absorb_case_data(case_folder)
+                    st.success(f"Saved {safe_filename(paste_name)}")
+            st.text_input("API address", key="api_url", placeholder="https://example.com/readings")
+            st.text_input("Header name", key="api_header_name")
+            st.text_input("Header value", key="api_header_value", type="password")
+            api_url = st.session_state.get("api_url", "").strip()
+            if api_url and st.button("Fetch", type="primary", key="fetch_api"):
+                if not api_url.startswith(("http://", "https://")):
+                    st.error("The API address must start with http:// or https://.")
+                else:
+                    try:
+                        status, text = fetch_api_response(
+                            api_url,
+                            st.session_state.get("api_header_name", "").strip(),
+                            st.session_state.get("api_header_value", ""),
+                        )
+                    except ValueError as exc:
+                        st.error(str(exc))
+                    else:
+                        st.session_state.api_preview_status = status
+                        st.session_state.api_response_view = text
+            if "api_response_view" in st.session_state:
+                status = st.session_state.get("api_preview_status")
+                if status != 200:
+                    st.error(f"The API returned {status}.")
+                st.text_area("Response", height=220, disabled=True, key="api_response_view")
+                table_payload = None
+                table_suffix = ""
+                if status == 200:
+                    try:
+                        table_suffix, table_payload = api_table_body(
+                            st.session_state.api_response_view.encode("utf-8"),
+                            "",
+                        )
+                    except ValueError:
+                        st.caption("This response is not a table.")
+                if table_payload is not None:
+                    api_file_name = st.text_input(
+                        "File name",
+                        key="api_file_name",
+                        placeholder="readings.json",
+                    ).strip()
+                    if api_file_name and st.button("Save", key="save_api_response"):
+                        data_dir.mkdir(parents=True, exist_ok=True)
+                        saved_name = api_save_name(api_file_name, table_suffix)
+                        (data_dir / saved_name).write_text(table_payload, encoding="utf-8")
+                        count = absorb_case_data(case_folder)
+                        st.success(f"Saved {saved_name}. Loaded {count} tables.")
+            if st.button("Reload data"):
+                count = absorb_case_data(case_folder)
+                st.success(f"Loaded {count} tables from data.")
             if st.session_state.tables:
                 st.caption("Available data")
-                st.write("\n".join(st.session_state.tables))
+                st.markdown(
+                    ("&nbsp;" * 5).join(html.escape(name) for name in st.session_state.tables),
+                    unsafe_allow_html=True,
+                )
     if st.button("Add theory"):
         st.session_state.theories.append({})
         queue_draft_replace()
@@ -1627,12 +1985,18 @@ def main():
         st.session_state.view_name = st.session_state.pop("pending_view")
     if st.session_state.get("view_name") not in names:
         st.session_state.view_name = names[0]
-    selected = st.selectbox("Table", names, key="view_name")
-    current = tables[selected]
-    desc_key = f"description_{selected}"
-    desc_text = st.session_state.get(desc_key, "") or ""
-    desc_lines = max(2, desc_text.count("\n") + 1 if desc_text else 2)
-    st.text_area("Description", key=desc_key, height=16 + desc_lines * 22)
+    with st.container(horizontal=True, vertical_alignment="top"):
+        selected = st.selectbox("Table", names, key="view_name", width=240)
+        current = tables[selected]
+        desc_key = f"description_{selected}"
+        desc_text = st.session_state.get(desc_key, "") or ""
+        desc_lines = max(2, desc_text.count("\n") + 1 if desc_text else 2)
+        st.text_area(
+            "Description",
+            key=desc_key,
+            height=16 + desc_lines * 22,
+            width="stretch",
+        )
     noted_path = st.session_state.table_paths.get(selected) or catalog.get(selected, {}).get("path", "")
     if noted_path:
         st.caption(noted_path)
