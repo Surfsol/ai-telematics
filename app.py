@@ -711,6 +711,19 @@ def diagram_source(text: str) -> str:
     return "\n".join(lines).strip()
 
 
+def reference_mermaid_blocks(path: Path | None = None) -> list[str]:
+    source_path = path or (APP_DIR / "reference" / "device-networks.md")
+    if not source_path.is_file():
+        return []
+    text = source_path.read_text(encoding="utf-8")
+    blocks = []
+    for part in re.split(r"```mermaid[^\n]*\n", text)[1:]:
+        chart = diagram_source(part.split("```", 1)[0])
+        if chart:
+            blocks.append(chart)
+    return blocks
+
+
 def mermaid_section(lines: list[str], heading: str, source: str):
     lines.extend([f"## {heading}", ""])
     body = diagram_source(source)
@@ -889,6 +902,32 @@ def show_diagram(label: str, key: str, placeholder: str):
     body = diagram_source(text or "")
     if body:
         st.mermaid_chart(body)
+
+
+def show_sample_chart(index: int):
+    blocks = reference_mermaid_blocks()
+    if index >= len(blocks):
+        st.error("That sample diagram is missing from reference/device-networks.md.")
+        return
+    st.mermaid_chart(blocks[index])
+
+
+@st.dialog("Sample Layout on Truck", width="large")
+def show_sample_layout_on_truck():
+    show_sample_chart(0)
+
+
+@st.dialog("Sample Layout Network", width="large")
+def show_sample_layout_network():
+    show_sample_chart(1)
+
+
+def render_sample_layouts():
+    row = st.container(horizontal=True)
+    if row.button("Sample Layout on Truck", key="sample_layout_truck"):
+        show_sample_layout_on_truck()
+    if row.button("Sample Layout Network", key="sample_layout_network"):
+        show_sample_layout_network()
 
 
 def theory_outcome(item: dict) -> str:
@@ -1693,6 +1732,7 @@ def render_investigation():
     cases = list_cases()
     if "pending_case_choice" in st.session_state:
         st.session_state.case_choice = st.session_state.pop("pending_case_choice")
+    render_sample_layouts()
     case_row = st.container(horizontal=True, vertical_alignment="bottom")
     choice = case_row.selectbox(
         "Cases",
