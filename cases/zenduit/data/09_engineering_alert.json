@@ -1,0 +1,31 @@
+{
+  "alert_id": "ENG-AL-7721",
+  "generated_at": "2026-12-06T16:02:00Z",
+  "service": "Telemetry Ingestion Cluster 2",
+  "alert": "Elevated processing latency detected on ingestion workers assigned to partition group P-17.",
+  "metrics": {
+    "average_processing_latency_ms": {
+      "normal": 180,
+      "observed": 4820
+    },
+    "queue_depth": {
+      "normal": 250,
+      "observed": 8420
+    },
+    "event_retry_rate_percent": {
+      "normal": 0.8,
+      "observed": 12.6
+    },
+    "worker_cpu_utilization_percent": {
+      "normal": 45,
+      "observed": 91
+    }
+  },
+  "duration_minutes": 11,
+  "affected_service": "Telemetry ingestion",
+  "automated_action": "Worker pool autoscaling initiated",
+  "recovery": "Alert automatically cleared",
+  "engineering_note": "No confirmed customer impact. Events continued processing during elevated latency. Further correlation requested if customer reports delayed position updates.",
+  "associated_customer_accounts": null,
+  "partition_mapping_included": false
+}

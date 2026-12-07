@@ -1,0 +1,24 @@
+CASE EVIDENCE REQUEST — NOT YET SENT TO CUSTOMER
+
+Requested from engineering:
+- Full ingestion event trace for devices 883104, 883109, 883116.
+- Partition-to-device mapping for December 6.
+- Raw GPS packet timestamps and server receipt timestamps.
+- Firmware release notes for 3.14.2 and 3.15.0.
+- Device configuration audit history for November 19–December 7.
+
+Requested from customer:
+- Northstar Dispatch Portal processing logs.
+- Exact timestamps of two or three incorrectly displayed vehicle positions.
+- Confirmation of whether the issue occurs when viewing the Zenduit portal directly.
+- Photos of device and antenna installations for NS-219 and NS-231.
+- Confirmation of whether the November integration update changed vehicle identifiers.
+
+Not available in case at ticket arrival:
+- Full raw packet captures from affected devices.
+- Carrier-side radio diagnostics.
+- Customer database transaction history.
+- Physical inspection results.
+- Verified mapping between ingestion partitions and affected device serial numbers.
+
+No root cause or resolution has been assigned.

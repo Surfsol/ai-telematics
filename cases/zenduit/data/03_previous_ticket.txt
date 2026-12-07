@@ -1,0 +1,36 @@
+TICKETING SYSTEM — HISTORICAL CASE
+
+Ticket: ZD-2026-16103
+Opened: 2026-11-19
+Closed: 2026-11-21
+Subject: Vehicle status not updating after device reassignment
+Reported by: Daniel Ruiz
+
+Description:
+After moving three devices between vehicles, the dashboard continues showing
+the old vehicle information for some of the units. We updated the vehicle
+assignments in the portal, but the mobile dashboard and dispatch integration
+did not update at the same time.
+
+Affected devices:
+Vehicle NS-214 | Device ZD-TM-883104
+Vehicle NS-219 | Device ZD-TM-883109
+Vehicle NS-227 | Device ZD-TM-883116
+
+Internal notes:
+2026-11-19 10:42 — Agent KM:
+Device inventory shows all three devices online. Vehicle assignment values
+appear inconsistent between the device management page and customer portal.
+
+2026-11-20 14:15 — Agent KM:
+Customer confirmed assignments were changed manually during fleet
+reorganization. Asked customer to power cycle units and refresh portal session.
+
+2026-11-21 09:30 — Agent KM:
+Customer reports assignments now appear correct. Closing ticket.
+
+Resolution code: Configuration updated / Customer confirmed
+
+Historical caveat:
+The case was closed without documented verification of assignment values
+in the downstream API.
