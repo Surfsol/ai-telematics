@@ -62,17 +62,17 @@ A fix is a device position the receiver marks valid.
 
 ## Functioning 1
 
-- 05_gps_telemetry.log at 05:12 Eastern shows NS-214 with sats=11 and a coordinate.
-- NS-214 at 05:19 Eastern is about 4 km away, with sats=9 and speed 41 km/h.
-- NS-227 at 23:10 Eastern has gps_fix=valid.
-- NS-227 at 23:13 Eastern has gps_fix=valid at a new coordinate.
+- 05_gps_telemetry.log: At 05:12 Eastern NS-214 has sats=11 and a coordinate.
+- 05_gps_telemetry.log: NS-214 at 05:19 Eastern is about 4 km away, with sats=9 and speed 41 km/h.
+- 05_gps_telemetry.log: NS-227 at 23:10 Eastern has gps_fix=valid.
+- 05_gps_telemetry.log: NS-227 at 23:13 Eastern has gps_fix=valid at a new coordinate.
 
 ## Failed 1
 
-- NS-214 at 05:14 Eastern reports speed 34 km/h while the coordinate barely changes.
-- NS-214 at 05:15 and 05:16 Eastern has sats=0 and repeats that same coordinate.
-- NS-219 position lines from 05:30 Eastern have speed and satellites and no lat or lon.
-- NS-227 at 23:11 and 23:12 Eastern has gps_fix=invalid and repeats 26.1192, -80.1421.
+- 05_gps_telemetry.log: NS-214 at 05:14 Eastern reports speed 34 km/h while the coordinate barely changes.
+- 05_gps_telemetry.log: NS-214 at 05:15 and 05:16 Eastern has sats=0 and repeats that same coordinate.
+- 05_gps_telemetry.log: NS-219 position lines from 05:30 Eastern have speed and satellites and no lat or lon.
+- 05_gps_telemetry.log: NS-227 at 23:11 and 23:12 Eastern has gps_fix=invalid and repeats 26.1192, -80.1421.
 
 ## Peer 1
 
@@ -113,16 +113,16 @@ A cellular session is the device data link on Northstar-LTE.
 
 ## Functioning 2
 
-- 06_cellular_diagnostics.csv shows NS-214, NS-227, NS-231, and NS-260 active.
-- 06b_cellular_events.log shows NS-219 attach again at 10:43 Eastern after a data session reset.
-- NS-244 attaches at 11:04 Eastern after a registration timeout.
-- The cellular note says the sessions recover and there is no regional outage.
+- 06_cellular_diagnostics.csv: NS-214, NS-227, NS-231, and NS-260 are active.
+- 06b_cellular_events.log: NS-219 attaches again at 10:43 Eastern after a data session reset.
+- 06b_cellular_events.log: NS-244 attaches at 11:04 Eastern after a registration timeout.
+- 06b_cellular_events.log: The sessions recover and there is no regional outage.
 
 ## Failed 2
 
-- NS-219 has DATA_SESSION_RESET at 10:43 Eastern.
-- NS-219 signal is -113 dBm.
-- NS-244 is intermittent, signal -117 dBm, with REGISTRATION_TIMEOUT at 11:02 Eastern.
+- 06b_cellular_events.log: NS-219 has DATA_SESSION_RESET at 10:43 Eastern.
+- 06_cellular_diagnostics.csv: NS-219 signal is -113 dBm.
+- 06_cellular_diagnostics.csv, 06b_cellular_events.log: NS-244 is intermittent, signal -117 dBm, with REGISTRATION_TIMEOUT at 11:02 Eastern.
 
 ## Peer 2
 
@@ -164,12 +164,16 @@ Cellular session
 
 ## Functioning 3
 
-- 05_gps_telemetry.log holds position events for NS-214, NS-219, and NS-227.
+- 05_gps_telemetry.log: Position events are present for NS-214, NS-219, and NS-227.
 
 ## Failed 3
 
-- The log says some events arrived out of sequence.
-- The log says some records have no original packet arrival timestamp.
+- 05_gps_telemetry.log: Some events arrived out of sequence.
+- 05_gps_telemetry.log: Some records have no original packet arrival timestamp.
+
+## Not the issue 3
+
+The position events are already on the platform, including NS-219's lines with speed and satellites and no latitude or longitude.
 
 ## Peer 3
 
@@ -197,13 +201,17 @@ Uplink
 
 ## Functioning 4
 
-- 07_webhook_deliveries.csv sends position.updated for the named vehicles, so a position was available to deliver.
-- 09_engineering_alert.json says events continued processing.
-- The alert lists no customer account and says there is no confirmed customer impact.
+- 07_webhook_deliveries.csv: position.updated is sent for the named vehicles, so a position was available to deliver.
+- 09_engineering_alert.json: Events continued processing.
+- 09_engineering_alert.json: No customer account is listed, and there is no confirmed customer impact.
 
 ## Failed 4
 
-- The alert at 11:02 Eastern records elevated processing latency for 11 minutes, then clears.
+- 09_engineering_alert.json: At 11:02 Eastern elevated processing latency lasts 11 minutes, then clears.
+
+## Not the issue 4
+
+The alert lasts 11 minutes, names no account, and includes no partition mapping.
 
 ## Peer 4
 
@@ -231,14 +239,14 @@ GPS fix
 
 ## Functioning 5
 
-- NS-214 at 05:19 Eastern has a new coordinate after the repeated one.
-- NS-227 at 23:13 Eastern has gps_fix=valid at a new coordinate.
+- 05_gps_telemetry.log: NS-214 at 05:19 Eastern has a new coordinate after the repeated one.
+- 05_gps_telemetry.log: NS-227 at 23:13 Eastern has gps_fix=valid at a new coordinate.
 
 ## Failed 5
 
-- The NS-214 annotation says a position gap was detected and the last valid coordinates were retained for map display.
-- NS-227 at 23:11 and 23:12 Eastern repeats the same coordinate while gps_fix=invalid.
-- The ticket names dispatch_map_issue_1206.png, and that screenshot is not in the packet.
+- 05_gps_telemetry.log: The NS-214 annotation says a position gap was detected and the last valid coordinates were retained for map display.
+- 05_gps_telemetry.log: NS-227 at 23:11 and 23:12 Eastern repeats the same coordinate while gps_fix=invalid.
+- 02_incoming_ticket.txt: The ticket names dispatch_map_issue_1206.png, and that screenshot is not in the packet.
 
 ## Peer 5
 
@@ -279,14 +287,19 @@ Ingest
 
 ## Functioning 6
 
-- 07_webhook_deliveries.csv returns HTTP 200 for NS-214 at 10:42, 10:43, and 10:44 Eastern.
-- NS-227 returns HTTP 200 at 10:46 Eastern.
-- NS-219 and NS-251 return HTTP 202, which the webhook config treats as success.
-- NS-231 attempt 3 at 10:47 Eastern returns HTTP 200.
+- 07_webhook_deliveries.csv: HTTP 200 for NS-214 at 10:42, 10:43, and 10:44 Eastern.
+- 07_webhook_deliveries.csv: NS-227 returns HTTP 200 at 10:46 Eastern.
+- 07_webhook_deliveries.csv, 07b_webhook_config.json: NS-219 and NS-251 return HTTP 202, which the webhook config treats as success.
+- 07_webhook_deliveries.csv: NS-231 attempt 3 at 10:47 Eastern returns HTTP 200.
 
 ## Failed 6
 
-- NS-231 attempts 1 and 2 at 10:47 Eastern return HTTP 500 vehicle_state_conflict.
+- 07_webhook_deliveries.csv: NS-231 attempts 1 and 2 at 10:47 Eastern return HTTP 500 vehicle_state_conflict.
+
+## Not the issue 6
+
+NS-227 was correct in Zenduit and in the portal the next morning.
+NS-214's portal was still old after HTTP 200.
 
 ## Peer 6
 

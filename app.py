@@ -121,6 +121,7 @@ export default function (component) {
       const definition = control("definition_" + index)
       const functioning = control("functioning_" + index)
       const failed = control("failed_" + index)
+      const notIssue = control("not_issue_" + index)
       const peer = control("peer_" + index)
       const sequence = control("sequence_" + index)
       const causes = control("causes_" + index)
@@ -131,6 +132,7 @@ export default function (component) {
         definition: definition ? definition.value : null,
         functioning: functioning ? functioning.value : "",
         failed: failed ? failed.value : "",
+        not_issue: notIssue ? notIssue.value : null,
         peer: peer ? peer.value : null,
         peer_same: checkboxOn("peer_same_" + index),
         status: pointStatus(index) || "Unknown",
@@ -157,6 +159,7 @@ export default function (component) {
       definition: keep(point.definition, prior.definition),
       functioning: point.functioning,
       failed: point.failed,
+      not_issue: keep(point.not_issue, prior.not_issue),
       peer: keep(point.peer, prior.peer),
       peer_same: point.peer_same === null || point.peer_same === undefined ? !!prior.peer_same : point.peer_same,
       status: point.status || prior.status || "Unknown",
@@ -209,7 +212,7 @@ export default function (component) {
   }
 
   window.__caseDraftSend = setTriggerValue
-    if (window.__caseDraftListenerVersion !== 18) {
+    if (window.__caseDraftListenerVersion !== 19) {
     if (window.__caseDraftOnEdit) {
       document.removeEventListener("input", window.__caseDraftOnEdit, true)
       document.removeEventListener("change", window.__caseDraftOnEdit, true)
@@ -218,13 +221,13 @@ export default function (component) {
     if (window.__caseDraftOnSave) {
       document.removeEventListener("click", window.__caseDraftOnSave, true)
     }
-    window.__caseDraftListenerVersion = 18
+    window.__caseDraftListenerVersion = 19
     window.__caseDraftOnEdit = (event) => {
       const key = fieldKey(event.target)
       if (
         key === "case_name" || key === "customer_issue" || key === "requirements" || key === "connections" || key === "steps_text"
         || key === "file_zone" || key === "customer_zone" || key === "normalization" || key === "previous_fixes"
-        || /^(point_name|hops|definition|functioning|failed|peer|peer_same|status|sequence|causes|fix)_\d+$/.test(key)
+        || /^(point_name|hops|definition|functioning|failed|not_issue|peer|peer_same|status|sequence|causes|fix)_\d+$/.test(key)
       ) {
         writeFromDom()
       }
@@ -1020,6 +1023,7 @@ def empty_point() -> dict:
         "definition": "",
         "functioning": "",
         "failed": "",
+        "not_issue": "",
         "peer": "",
         "peer_same": False,
         "status": "unknown",
@@ -1051,6 +1055,7 @@ def clean_point(item: dict) -> dict:
             "failed": evidence_to_text(
                 evidence_lines(item.get("failed") if item.get("failed") is not None else item.get("disproves") or "")
             ),
+            "not_issue": str(item.get("not_issue") or ""),
             "peer": str(item.get("peer") or ""),
             "peer_same": bool(item.get("peer_same")),
             "status": point_status_label(item.get("status") or "unknown").lower(),
@@ -1534,6 +1539,10 @@ def render_case_md(case: dict) -> str:
                 "",
                 row["failed"].strip(),
                 "",
+                f"## Not the issue {index}",
+                "",
+                row["not_issue"].strip(),
+                "",
                 f"## Peer {index}",
                 "",
                 row["peer"].strip(),
@@ -1578,6 +1587,7 @@ def parse_case_md(text: str) -> dict:
         "definition",
         "functioning",
         "failed",
+        "not_issue",
         "peer",
         "causes",
         "sequence_point",
@@ -1623,6 +1633,8 @@ def parse_case_md(text: str) -> dict:
             current["functioning"] = body
         elif section == "failed" and current is not None:
             current["failed"] = body
+        elif section == "not_issue" and current is not None:
+            current["not_issue"] = body
         elif section == "peer" and current is not None:
             current["peer"] = body
         elif section == "causes" and current is not None:
@@ -1685,6 +1697,8 @@ def parse_case_md(text: str) -> dict:
                 section = "functioning"
             elif heading.startswith("Failed "):
                 section = "failed"
+            elif heading.startswith("Not the issue "):
+                section = "not_issue"
             elif heading.startswith("Peer "):
                 section = "peer"
             elif heading.startswith("Causes "):
@@ -1822,6 +1836,7 @@ def point_from_state(index: int) -> dict:
             "definition": st.session_state.get(f"definition_{index}", ""),
             "functioning": st.session_state.get(f"functioning_{index}", ""),
             "failed": st.session_state.get(f"failed_{index}", ""),
+            "not_issue": st.session_state.get(f"not_issue_{index}", ""),
             "peer": st.session_state.get(f"peer_{index}", ""),
             "peer_same": st.session_state.get(f"peer_same_{index}", False),
             "status": st.session_state.get(f"status_{index}", "Unknown"),
@@ -1861,6 +1876,7 @@ def comparable_point(point: dict) -> dict:
         "definition": row["definition"].strip(),
         "functioning": row["functioning"].strip(),
         "failed": row["failed"].strip(),
+        "not_issue": row["not_issue"].strip(),
         "peer": row["peer"].strip(),
         "peer_same": bool(row["peer_same"]),
         "status": row["status"],
@@ -1915,7 +1931,7 @@ def fields_differ(saved: dict | None, current: dict) -> bool:
     if len(saved_points) != len(current_points):
         return True
     for saved_row, current_row in zip(saved_points, current_points):
-        for key in ("name", "hops", "definition", "functioning", "failed", "peer", "peer_same", "status", "sequence", "causes", "fix"):
+        for key in ("name", "hops", "definition", "functioning", "failed", "not_issue", "peer", "peer_same", "status", "sequence", "causes", "fix"):
             if saved_row.get(key, "") != current_row.get(key, ""):
                 return True
     return False
@@ -1948,6 +1964,7 @@ def saved_border_keys(saved: dict | None, current: dict) -> list[str]:
             ("definition", "definition"),
             ("functioning", "functioning"),
             ("failed", "failed"),
+            ("not_issue", "not_issue"),
             ("peer", "peer"),
             ("sequence", "sequence"),
             ("causes", "causes"),
@@ -2045,6 +2062,7 @@ def write_point_widgets(index: int, row: dict):
     st.session_state[f"definition_{index}"] = row["definition"]
     st.session_state[f"functioning_{index}"] = row["functioning"]
     st.session_state[f"failed_{index}"] = row["failed"]
+    st.session_state[f"not_issue_{index}"] = row["not_issue"]
     st.session_state[f"peer_{index}"] = row["peer"]
     st.session_state[f"peer_same_{index}"] = bool(row["peer_same"])
     st.session_state[f"status_{index}"] = point_status_label(row["status"])
@@ -2063,6 +2081,7 @@ def remove_point(index: int):
             "definition",
             "functioning",
             "failed",
+            "not_issue",
             "peer",
             "peer_same",
             "status",
@@ -2106,6 +2125,7 @@ def apply_case_state(case: dict):
             "definition",
             "functioning",
             "failed",
+            "not_issue",
             "peer",
             "peer_same",
             "status",
@@ -2452,6 +2472,7 @@ def save_point(index: int, point: dict | None = None):
             "definition": picked("definition", f"definition_{index}"),
             "functioning": picked("functioning", f"functioning_{index}"),
             "failed": picked("failed", f"failed_{index}"),
+            "not_issue": picked("not_issue", f"not_issue_{index}"),
             "peer": picked("peer", f"peer_{index}"),
             "peer_same": source.get("peer_same", st.session_state.get(f"peer_same_{index}", False)),
             "status": picked("status", f"status_{index}") or "Unknown",
@@ -2542,13 +2563,26 @@ def render_points():
                     "Evidence it is functioning",
                     key=f"functioning_{index}",
                     height="content",
-                    placeholder="One piece of evidence per line",
+                    placeholder="File name: one piece of evidence",
                 )
                 failed = st.text_area(
                     "Evidence it failed",
                     key=f"failed_{index}",
                     height="content",
-                    placeholder="One piece of evidence per line",
+                    placeholder="File name: one piece of evidence",
+                )
+                reasons = st.container(horizontal=True)
+                reasons.text_area(
+                    "Possible reasons it is not the issue",
+                    key=f"not_issue_{index}",
+                    height="content",
+                    placeholder="One reason per line",
+                )
+                reasons.text_area(
+                    "Possible reasons it is the issue",
+                    key=f"causes_{index}",
+                    height="content",
+                    placeholder="One reason per line",
                 )
                 for field, body in (("functioning", functioning), ("failed", failed)):
                     canonical = evidence_to_text(evidence_lines(body or ""))
@@ -2577,12 +2611,6 @@ def render_points():
                         f"Sequence for {st.session_state.get(f'point_name_{index}', '') or f'point {index + 1}'}",
                     )
                 if shown in {"Failed", "Changed"}:
-                    st.text_area(
-                        "Possible causes",
-                        key=f"causes_{index}",
-                        height="content",
-                        placeholder="One possible cause per line",
-                    )
                     st.text_area("To confirm", key=f"fix_{index}", height="content", persist_state="session")
             with actions:
                 st.button("Save point", key=f"save_point_{index}")
