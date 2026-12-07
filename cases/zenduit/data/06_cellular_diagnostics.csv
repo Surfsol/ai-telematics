@@ -1,0 +1,9 @@
+vehicle_id,network,last_registered_tower,signal_dbm,session_status
+NS-214,LTE,FTL-044,-91,active
+NS-219,LTE,FTL-051,-113,active
+NS-227,LTE,FTL-044,-87,active
+NS-231,LTE,FTL-044,-89,active
+NS-244,LTE,FTL-052,-117,intermittent
+NS-251,LTE,FTL-051,-103,active
+NS-260,LTE,FTL-044,-85,active
+NS-271,LTE,FTL-052,-108,active

@@ -55,7 +55,7 @@ A fix is a device position the receiver marks valid.
 ## Sequence 1
 
 
-## Fix 1
+## To confirm 1
 
 
 ## Point 2
@@ -85,7 +85,7 @@ An uplink is that device sending the position to ingest.
 ## Sequence 2
 
 
-## Fix 2
+## To confirm 2
 
 
 ## Point 3
@@ -116,7 +116,7 @@ Ingest accepts the position and stores it.
 ## Sequence 3
 
 
-## Fix 3
+## To confirm 3
 
 
 ## Point 4
@@ -171,7 +171,7 @@ flowchart TD
   Stored -.-> Web["TMS webhook 401 for both units the whole window"]
 ```
 
-## Fix 4
+## To confirm 4
 
 Restore DEV-4418 account_id to acct_norte and confirm the next position stamp and a map row for 1842.
 
@@ -208,7 +208,7 @@ flowchart TD
   Before["401 for 1842 and 1841 before 11:02 UTC"] --> After["401 for both after 11:02 UTC"]
 ```
 
-## Fix 5
+## To confirm 5
 
 
 ## Tables

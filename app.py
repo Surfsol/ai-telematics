@@ -121,8 +121,10 @@ export default function (component) {
       const definition = control("definition_" + index)
       const functioning = control("functioning_" + index)
       const failed = control("failed_" + index)
+      const notIssue = control("not_issue_" + index)
       const peer = control("peer_" + index)
       const sequence = control("sequence_" + index)
+      const causes = control("causes_" + index)
       const fix = control("fix_" + index)
       return {
         name: name ? name.value : "",
@@ -130,10 +132,12 @@ export default function (component) {
         definition: definition ? definition.value : null,
         functioning: functioning ? functioning.value : "",
         failed: failed ? failed.value : "",
+        not_issue: notIssue ? notIssue.value : null,
         peer: peer ? peer.value : null,
         peer_same: checkboxOn("peer_same_" + index),
         status: pointStatus(index) || "Unknown",
         sequence: sequence ? sequence.value : null,
+        causes: causes ? causes.value : null,
         fix: fix ? fix.value : null,
       }
     },
@@ -155,10 +159,12 @@ export default function (component) {
       definition: keep(point.definition, prior.definition),
       functioning: point.functioning,
       failed: point.failed,
+      not_issue: keep(point.not_issue, prior.not_issue),
       peer: keep(point.peer, prior.peer),
       peer_same: point.peer_same === null || point.peer_same === undefined ? !!prior.peer_same : point.peer_same,
       status: point.status || prior.status || "Unknown",
       sequence: keep(point.sequence, prior.sequence),
+      causes: keep(point.causes, prior.causes),
       fix: keep(point.fix, prior.fix),
     }
   }
@@ -170,8 +176,10 @@ export default function (component) {
     const connections = widgetText("connections")
     const fileZone = widgetText("file_zone")
     const customerZone = widgetText("customer_zone")
+    const normalization = widgetText("normalization")
+    const prior = widgetText("previous_fixes")
     const points = readPoints()
-    if (!name && !issue && requirements === null && connections === null && fileZone === null && customerZone === null && !points) return
+    if (!name && !issue && requirements === null && connections === null && fileZone === null && customerZone === null && normalization === null && prior === null && !points) return
     const folder = window.__caseDraftFolder || ""
     const store = readStore()
     const previous = store.cases[folder] || {}
@@ -184,6 +192,8 @@ export default function (component) {
       connections: connections === null ? (previous.connections || "") : connections,
       file_zone: fileZone === null ? (previous.file_zone || "") : fileZone,
       customer_zone: customerZone === null ? (previous.customer_zone || "") : customerZone,
+      normalization: normalization === null ? (previous.normalization || "") : normalization,
+      prior: prior === null ? (previous.prior || "") : prior,
       steps: readSteps() || previous.steps || [],
       points: points ? points.map((point, index) => mergePoint(point, storedPoints[index] || {})) : storedPoints,
       theories: previous.theories || [],
@@ -202,7 +212,7 @@ export default function (component) {
   }
 
   window.__caseDraftSend = setTriggerValue
-  if (window.__caseDraftListenerVersion !== 14) {
+    if (window.__caseDraftListenerVersion !== 19) {
     if (window.__caseDraftOnEdit) {
       document.removeEventListener("input", window.__caseDraftOnEdit, true)
       document.removeEventListener("change", window.__caseDraftOnEdit, true)
@@ -211,13 +221,13 @@ export default function (component) {
     if (window.__caseDraftOnSave) {
       document.removeEventListener("click", window.__caseDraftOnSave, true)
     }
-    window.__caseDraftListenerVersion = 15
+    window.__caseDraftListenerVersion = 19
     window.__caseDraftOnEdit = (event) => {
       const key = fieldKey(event.target)
       if (
         key === "case_name" || key === "customer_issue" || key === "requirements" || key === "connections" || key === "steps_text"
-        || key === "file_zone" || key === "customer_zone"
-        || /^(point_name|hops|definition|functioning|failed|peer|peer_same|status|sequence|fix)_\d+$/.test(key)
+        || key === "file_zone" || key === "customer_zone" || key === "normalization" || key === "previous_fixes"
+        || /^(point_name|hops|definition|functioning|failed|not_issue|peer|peer_same|status|sequence|causes|fix)_\d+$/.test(key)
       ) {
         writeFromDom()
       }
@@ -820,6 +830,20 @@ def vehicle_color_css(labels: list[str]) -> str:
     return " ".join(rules)
 
 
+def clock_label(value, file_name: str, customer_name: str) -> str:
+    file_zone = clock_zone(file_name) or ZoneInfo("UTC")
+    customer_zone = clock_zone(customer_name)
+    parsed = parse_times(pd.Series([value]), file_zone)
+    if not pd.api.types.is_datetime64_any_dtype(parsed) or pd.isna(parsed.iloc[0]):
+        text = str(value).strip()
+        return "" if text.lower() in {"", "nan", "none", "nat"} else text
+    instant = parsed.iloc[0]
+    zone = customer_zone or file_zone
+    if getattr(instant, "tzinfo", None) is not None:
+        instant = instant.tz_convert(zone)
+    return instant.strftime("%Y-%m-%d %H:%M")
+
+
 def show_gps_map():
     st.markdown("**GPS tracking**")
     names = location_table_names()
@@ -882,8 +906,20 @@ def show_gps_map():
         path_rows.append({"name": str(label), "path": path, "color": color})
         visible_points.append(group)
         for _, row in group.iterrows():
+            when = ""
+            if time_col:
+                when = clock_label(
+                    row[time_col],
+                    st.session_state.get("file_zone", ""),
+                    st.session_state.get("customer_zone", ""),
+                )
             point_rows.append(
-                {"name": str(label), "position": [float(row[lon_col]), float(row[lat_col])], "color": color}
+                {
+                    "name": str(label),
+                    "when": when,
+                    "position": [float(row[lon_col]), float(row[lat_col])],
+                    "color": color,
+                }
             )
     shown = pd.concat(visible_points)
     st.caption(", ".join(legend))
@@ -912,7 +948,6 @@ def show_gps_map():
                 get_path="path",
                 get_color="color",
                 width_min_pixels=3,
-                pickable=True,
             ),
             pdk.Layer(
                 "ScatterplotLayer",
@@ -924,9 +959,9 @@ def show_gps_map():
                 pickable=True,
             ),
         ],
-        tooltip={"text": "{name}"},
+        tooltip={"text": "{name}\n{when}"},
     )
-    st.pydeck_chart(deck)
+    st.pydeck_chart(deck, alt="Vehicle tracks")
 
 
 def show_diagram(label: str, key: str, placeholder: str, alt: str):
@@ -988,10 +1023,12 @@ def empty_point() -> dict:
         "definition": "",
         "functioning": "",
         "failed": "",
+        "not_issue": "",
         "peer": "",
         "peer_same": False,
         "status": "unknown",
         "sequence": "",
+        "causes": "",
         "fix": "",
     }
 
@@ -1018,10 +1055,12 @@ def clean_point(item: dict) -> dict:
             "failed": evidence_to_text(
                 evidence_lines(item.get("failed") if item.get("failed") is not None else item.get("disproves") or "")
             ),
+            "not_issue": str(item.get("not_issue") or ""),
             "peer": str(item.get("peer") or ""),
             "peer_same": bool(item.get("peer_same")),
             "status": point_status_label(item.get("status") or "unknown").lower(),
             "sequence": diagram_source(item.get("sequence") or ""),
+            "causes": str(item.get("causes") or ""),
             "fix": str(item.get("fix") or ""),
         }
     )
@@ -1308,7 +1347,19 @@ def subject_source() -> tuple[str, pd.DataFrame] | None:
             item[label] = id_text(row[column])
         if len([value for value in item.values() if value]) >= 2:
             rows.append(item)
-    return name, pd.DataFrame(rows)
+    seen = set()
+    unique = []
+    for item in rows:
+        key = tuple(
+            (label, item[label])
+            for label in ("unit", "plate", "device", "account")
+            if item.get(label)
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+    return name, pd.DataFrame(unique)
 
 
 def subject_index(frame: pd.DataFrame) -> dict[str, str]:
@@ -1418,6 +1469,19 @@ def show_clocks():
             st.warning(f"{label} time zone is not a known IANA name.")
     if clock_zone(file_name) and clock_zone(customer_name) and str(file_name).strip() != str(customer_name).strip():
         st.caption("Evidence timestamps show the file zone and the customer zone.")
+    if "normalization" not in st.session_state:
+        folder_name = st.session_state.get("open_case_folder", "")
+        path = CASES_DIR / folder_name / "case.md" if folder_name else None
+        text = ""
+        if path is not None and path.is_file():
+            text = parse_case_md(path.read_text(encoding="utf-8")).get("normalization", "")
+        st.session_state.normalization = text
+    st.text_area(
+        "Normalization",
+        key="normalization",
+        height="content",
+        placeholder="Clocks, the subject, and what the packet does not have",
+    )
 
 
 def render_case_md(case: dict) -> str:
@@ -1436,9 +1500,13 @@ def render_case_md(case: dict) -> str:
         "",
         case.get("issue", "").strip(),
         "",
+        "## Previous issues and fixes",
+        "",
+        case.get("prior", "").strip(),
+        "",
     ]
     mermaid_section(lines, "Devices and connections", case.get("connections", ""))
-    lines.extend(["## Steps", ""])
+    lines.extend(["## Normalization", "", case.get("normalization", "").strip(), "", "## Steps", ""])
     for item in case.get("steps", []):
         text = str(item or "").strip()
         if text:
@@ -1471,14 +1539,22 @@ def render_case_md(case: dict) -> str:
                 "",
                 row["failed"].strip(),
                 "",
+                f"## Not the issue {index}",
+                "",
+                row["not_issue"].strip(),
+                "",
                 f"## Peer {index}",
                 "",
                 row["peer"].strip(),
                 "",
+                f"## Causes {index}",
+                "",
+                row["causes"].strip(),
+                "",
             ]
         )
         mermaid_section(lines, f"Sequence {index}", row["sequence"])
-        lines.extend([f"## Fix {index}", "", row["fix"].strip(), ""])
+        lines.extend([f"## To confirm {index}", "", row["fix"].strip(), ""])
     lines.extend(["## Tables", ""])
     for item in case.get("tables", []):
         lines.append(f"- {item['file']} | {item['rows']} rows | {item['note']}")
@@ -1493,7 +1569,9 @@ def parse_case_md(text: str) -> dict:
     file_zone = ""
     customer_zone = ""
     requirements = ""
+    normalization = ""
     issue = ""
+    prior = ""
     connections = ""
     sequence = ""
     steps = []
@@ -1509,7 +1587,9 @@ def parse_case_md(text: str) -> dict:
         "definition",
         "functioning",
         "failed",
+        "not_issue",
         "peer",
+        "causes",
         "sequence_point",
         "fix",
         "theory",
@@ -1529,12 +1609,16 @@ def parse_case_md(text: str) -> dict:
         current = None
 
     def close_section():
-        nonlocal requirements, issue, connections, sequence, current
+        nonlocal requirements, normalization, issue, prior, connections, sequence, current
         body = "\n".join(buf).strip()
         if section == "requirements":
             requirements = body
+        elif section == "normalization":
+            normalization = body
         elif section == "issue":
             issue = body
+        elif section == "prior":
+            prior = body
         elif section == "connections":
             connections = diagram_source(body)
         elif section == "sequence":
@@ -1549,8 +1633,12 @@ def parse_case_md(text: str) -> dict:
             current["functioning"] = body
         elif section == "failed" and current is not None:
             current["failed"] = body
+        elif section == "not_issue" and current is not None:
+            current["not_issue"] = body
         elif section == "peer" and current is not None:
             current["peer"] = body
+        elif section == "causes" and current is not None:
+            current["causes"] = body
         elif section == "sequence_point" and current is not None:
             current["sequence"] = diagram_source(body)
         elif section == "fix" and current is not None:
@@ -1582,8 +1670,12 @@ def parse_case_md(text: str) -> dict:
                 section = "requirements"
             elif heading == "Customer issue":
                 section = "issue"
+            elif heading == "Previous issues and fixes":
+                section = "prior"
             elif heading == "Devices and connections":
                 section = "connections"
+            elif heading == "Normalization":
+                section = "normalization"
             elif heading in {"Sequence of events", "Diagram"}:
                 section = "sequence"
             elif heading == "GPS tracking":
@@ -1605,11 +1697,15 @@ def parse_case_md(text: str) -> dict:
                 section = "functioning"
             elif heading.startswith("Failed "):
                 section = "failed"
+            elif heading.startswith("Not the issue "):
+                section = "not_issue"
             elif heading.startswith("Peer "):
                 section = "peer"
+            elif heading.startswith("Causes "):
+                section = "causes"
             elif heading.startswith("Sequence "):
                 section = "sequence_point"
-            elif heading.startswith("Fix "):
+            elif heading.startswith("To confirm ") or heading.startswith("Fix "):
                 section = "fix"
             elif heading.startswith("Theory "):
                 finish_current()
@@ -1653,7 +1749,7 @@ def parse_case_md(text: str) -> dict:
                     rows = int(token[0])
             tables.append({"file": parts[0] if parts else "", "rows": rows, "note": parts[2] if len(parts) > 2 else ""})
             continue
-        if section in {"requirements", "issue", "connections", "sequence", *point_sections}:
+        if section in {"requirements", "normalization", "issue", "prior", "connections", "sequence", *point_sections}:
             buf.append(line)
     close_section()
     finish_current()
@@ -1665,7 +1761,9 @@ def parse_case_md(text: str) -> dict:
         "file_zone": file_zone,
         "customer_zone": customer_zone,
         "requirements": requirements,
+        "normalization": normalization,
         "issue": issue,
+        "prior": prior,
         "connections": connections,
         "steps": steps,
         "points": [clean_point(item) for item in points],
@@ -1738,10 +1836,12 @@ def point_from_state(index: int) -> dict:
             "definition": st.session_state.get(f"definition_{index}", ""),
             "functioning": st.session_state.get(f"functioning_{index}", ""),
             "failed": st.session_state.get(f"failed_{index}", ""),
+            "not_issue": st.session_state.get(f"not_issue_{index}", ""),
             "peer": st.session_state.get(f"peer_{index}", ""),
             "peer_same": st.session_state.get(f"peer_same_{index}", False),
             "status": st.session_state.get(f"status_{index}", "Unknown"),
             "sequence": st.session_state.get(f"sequence_{index}", ""),
+            "causes": st.session_state.get(f"causes_{index}", ""),
             "fix": st.session_state.get(f"fix_{index}", ""),
         }
     )
@@ -1758,7 +1858,9 @@ def case_from_state() -> dict:
         "file_zone": st.session_state.get("file_zone", ""),
         "customer_zone": st.session_state.get("customer_zone", ""),
         "requirements": st.session_state.get("requirements", ""),
+        "normalization": st.session_state.get("normalization", ""),
         "issue": st.session_state.get("customer_issue", ""),
+        "prior": st.session_state.get("previous_fixes", ""),
         "connections": st.session_state.get("connections", ""),
         "steps": current_steps(),
         "points": points,
@@ -1774,10 +1876,12 @@ def comparable_point(point: dict) -> dict:
         "definition": row["definition"].strip(),
         "functioning": row["functioning"].strip(),
         "failed": row["failed"].strip(),
+        "not_issue": row["not_issue"].strip(),
         "peer": row["peer"].strip(),
         "peer_same": bool(row["peer_same"]),
         "status": row["status"],
         "sequence": diagram_source(row["sequence"]),
+        "causes": row["causes"].strip(),
         "fix": row["fix"].strip(),
     }
 
@@ -1786,7 +1890,9 @@ def saved_fields_from_case(case: dict) -> dict:
     steps = [str(item or "").strip() for item in case.get("steps", []) if str(item or "").strip()]
     return {
         "requirements": str(case.get("requirements", "") or "").strip(),
+        "normalization": str(case.get("normalization", "") or "").strip(),
         "issue": str(case.get("issue", "") or "").strip(),
+        "prior": str(case.get("prior", "") or "").strip(),
         "connections": diagram_source(case.get("connections", "")),
         "file_zone": str(case.get("file_zone") or "").strip(),
         "customer_zone": str(case.get("customer_zone") or "").strip(),
@@ -1803,7 +1909,9 @@ def screen_fields() -> dict:
     points = [comparable_point(point_from_state(index)) for index in range(len(st.session_state.get("points") or []))]
     return {
         "requirements": str(st.session_state.get("requirements", "") or "").strip(),
+        "normalization": str(st.session_state.get("normalization", "") or "").strip(),
         "issue": str(st.session_state.get("customer_issue", "") or "").strip(),
+        "prior": str(st.session_state.get("previous_fixes", "") or "").strip(),
         "connections": diagram_source(st.session_state.get("connections", "")),
         "file_zone": str(st.session_state.get("file_zone", "") or "").strip(),
         "customer_zone": str(st.session_state.get("customer_zone", "") or "").strip(),
@@ -1815,7 +1923,7 @@ def screen_fields() -> dict:
 def fields_differ(saved: dict | None, current: dict) -> bool:
     if not saved:
         return False
-    for key in ("requirements", "issue", "connections", "file_zone", "customer_zone", "steps"):
+    for key in ("requirements", "normalization", "issue", "prior", "connections", "file_zone", "customer_zone", "steps"):
         if saved.get(key, "") != current.get(key, ""):
             return True
     saved_points = saved.get("points") or []
@@ -1823,7 +1931,7 @@ def fields_differ(saved: dict | None, current: dict) -> bool:
     if len(saved_points) != len(current_points):
         return True
     for saved_row, current_row in zip(saved_points, current_points):
-        for key in ("name", "hops", "definition", "functioning", "failed", "peer", "peer_same", "status", "sequence", "fix"):
+        for key in ("name", "hops", "definition", "functioning", "failed", "not_issue", "peer", "peer_same", "status", "sequence", "causes", "fix"):
             if saved_row.get(key, "") != current_row.get(key, ""):
                 return True
     return False
@@ -1835,7 +1943,9 @@ def saved_border_keys(saved: dict | None, current: dict) -> list[str]:
     keys = []
     named = (
         ("requirements", "requirements"),
+        ("normalization", "normalization"),
         ("issue", "customer_issue"),
+        ("prior", "previous_fixes"),
         ("connections", "connections"),
         ("file_zone", "file_zone"),
         ("customer_zone", "customer_zone"),
@@ -1854,8 +1964,10 @@ def saved_border_keys(saved: dict | None, current: dict) -> list[str]:
             ("definition", "definition"),
             ("functioning", "functioning"),
             ("failed", "failed"),
+            ("not_issue", "not_issue"),
             ("peer", "peer"),
             ("sequence", "sequence"),
+            ("causes", "causes"),
             ("fix", "fix"),
         ):
             text = current_row.get(field, "")
@@ -1920,7 +2032,9 @@ def write_case_folder(case: dict, cases_dir: Path = CASES_DIR, previous: str = "
         "name": case["name"].strip(),
         "date": case_date,
         "requirements": case.get("requirements", ""),
+        "normalization": case.get("normalization", ""),
         "issue": case.get("issue", ""),
+        "prior": case.get("prior", ""),
         "file_zone": case.get("file_zone", ""),
         "customer_zone": case.get("customer_zone", ""),
         "connections": case.get("connections", ""),
@@ -1948,10 +2062,12 @@ def write_point_widgets(index: int, row: dict):
     st.session_state[f"definition_{index}"] = row["definition"]
     st.session_state[f"functioning_{index}"] = row["functioning"]
     st.session_state[f"failed_{index}"] = row["failed"]
+    st.session_state[f"not_issue_{index}"] = row["not_issue"]
     st.session_state[f"peer_{index}"] = row["peer"]
     st.session_state[f"peer_same_{index}"] = bool(row["peer_same"])
     st.session_state[f"status_{index}"] = point_status_label(row["status"])
     st.session_state[f"sequence_{index}"] = row["sequence"]
+    st.session_state[f"causes_{index}"] = row["causes"]
     st.session_state[f"fix_{index}"] = row["fix"]
 
 
@@ -1965,10 +2081,12 @@ def remove_point(index: int):
             "definition",
             "functioning",
             "failed",
+            "not_issue",
             "peer",
             "peer_same",
             "status",
             "sequence",
+            "causes",
             "fix",
             "remove_point",
             "save_point",
@@ -1981,7 +2099,9 @@ def remove_point(index: int):
 def apply_case_state(case: dict):
     st.session_state.case_name = case.get("name", "")
     st.session_state.requirements = case.get("requirements", "")
+    st.session_state.normalization = case.get("normalization", "")
     st.session_state.customer_issue = case.get("issue", "")
+    st.session_state.previous_fixes = case.get("prior", "")
     st.session_state.connections = diagram_source(case.get("connections", ""))
     st.session_state.file_zone = str(case.get("file_zone") or "")
     st.session_state.customer_zone = str(case.get("customer_zone") or "")
@@ -2005,10 +2125,12 @@ def apply_case_state(case: dict):
             "definition",
             "functioning",
             "failed",
+            "not_issue",
             "peer",
             "peer_same",
             "status",
             "sequence",
+            "causes",
             "fix",
             "theory",
             "proves",
@@ -2044,21 +2166,27 @@ def merge_loaded(existing_tables, existing_paths, loaded, directory: Path, label
     return tables, paths, entries
 
 
+def clear_case_views():
+    for key in ("gps_table", "series_table", "series_metric", "view_name", "left_name", "right_name", "match_on"):
+        st.session_state.pop(key, None)
+    for key in list(st.session_state.keys()):
+        if str(key).startswith("gps_vehicles_"):
+            st.session_state.pop(key, None)
+
+
 def absorb_case_data(folder_name: str, cases_dir: Path = CASES_DIR):
     data_dir = cases_dir / folder_name / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     loaded, skipped, errors = load_folder(data_dir)
-    tables, paths, entries = merge_loaded(
-        st.session_state.tables,
-        st.session_state.table_paths,
-        loaded,
-        data_dir,
-        folder_name,
-    )
+    tables, paths, entries = place_tables({}, {}, loaded, data_dir, True)
+    previous = st.session_state.get("tables_case")
     st.session_state.tables = tables
     st.session_state.table_paths = paths
     st.session_state.skipped = skipped
     st.session_state.errors = errors
+    st.session_state.tables_case = folder_name
+    if previous != folder_name:
+        clear_case_views()
     if entries:
         ensure_entries(entries)
     return len(loaded)
@@ -2138,7 +2266,9 @@ def remember_case_table(df: pd.DataFrame, table_name: str, filtered: bool, note:
         "name": case["name"] or saved_name,
         "date": case_date,
         "requirements": case.get("requirements", ""),
+        "normalization": case.get("normalization", ""),
         "issue": case["issue"],
+        "prior": case.get("prior", ""),
         "file_zone": case.get("file_zone", ""),
         "customer_zone": case.get("customer_zone", ""),
         "connections": case.get("connections", ""),
@@ -2157,7 +2287,9 @@ def draft_from_state() -> dict:
         "folder": st.session_state.get("open_case_folder", ""),
         "name": case["name"],
         "requirements": case["requirements"],
+        "normalization": case.get("normalization", ""),
         "issue": case["issue"],
+        "prior": case.get("prior", ""),
         "connections": case.get("connections", ""),
         "file_zone": case.get("file_zone", ""),
         "customer_zone": case.get("customer_zone", ""),
@@ -2259,7 +2391,9 @@ def apply_draft(draft: dict):
         {
             "name": str(draft.get("name") or ""),
             "requirements": str(draft.get("requirements") or ""),
+            "normalization": str((parsed or {}).get("normalization") or draft.get("normalization") or ""),
             "issue": str(draft.get("issue") or ""),
+            "prior": str((parsed or {}).get("prior") or draft.get("prior") or ""),
             "connections": connections,
             "file_zone": file_zone,
             "customer_zone": customer_zone,
@@ -2338,10 +2472,12 @@ def save_point(index: int, point: dict | None = None):
             "definition": picked("definition", f"definition_{index}"),
             "functioning": picked("functioning", f"functioning_{index}"),
             "failed": picked("failed", f"failed_{index}"),
+            "not_issue": picked("not_issue", f"not_issue_{index}"),
             "peer": picked("peer", f"peer_{index}"),
             "peer_same": source.get("peer_same", st.session_state.get(f"peer_same_{index}", False)),
             "status": picked("status", f"status_{index}") or "Unknown",
             "sequence": picked("sequence", f"sequence_{index}"),
+            "causes": picked("causes", f"causes_{index}"),
             "fix": picked("fix", f"fix_{index}"),
         }
     )
@@ -2355,7 +2491,9 @@ def save_point(index: int, point: dict | None = None):
         "file_zone": parsed.get("file_zone", ""),
         "customer_zone": parsed.get("customer_zone", ""),
         "requirements": parsed.get("requirements", ""),
+        "normalization": parsed.get("normalization", ""),
         "issue": parsed.get("issue", ""),
+        "prior": parsed.get("prior", ""),
         "connections": parsed.get("connections", ""),
         "steps": parsed.get("steps", []),
         "points": points,
@@ -2425,13 +2563,26 @@ def render_points():
                     "Evidence it is functioning",
                     key=f"functioning_{index}",
                     height="content",
-                    placeholder="One piece of evidence per line",
+                    placeholder="File name: one piece of evidence",
                 )
                 failed = st.text_area(
                     "Evidence it failed",
                     key=f"failed_{index}",
                     height="content",
-                    placeholder="One piece of evidence per line",
+                    placeholder="File name: one piece of evidence",
+                )
+                reasons = st.container(horizontal=True)
+                reasons.text_area(
+                    "Possible reasons it is not the issue",
+                    key=f"not_issue_{index}",
+                    height="content",
+                    placeholder="One reason per line",
+                )
+                reasons.text_area(
+                    "Possible reasons it is the issue",
+                    key=f"causes_{index}",
+                    height="content",
+                    placeholder="One reason per line",
                 )
                 for field, body in (("functioning", functioning), ("failed", failed)):
                     canonical = evidence_to_text(evidence_lines(body or ""))
@@ -2460,7 +2611,7 @@ def render_points():
                         f"Sequence for {st.session_state.get(f'point_name_{index}', '') or f'point {index + 1}'}",
                     )
                 if shown in {"Failed", "Changed"}:
-                    st.text_area("Fix", key=f"fix_{index}", height="content", persist_state="session")
+                    st.text_area("To confirm", key=f"fix_{index}", height="content", persist_state="session")
             with actions:
                 st.button("Save point", key=f"save_point_{index}")
                 if st.button("Remove point", key=f"remove_point_{index}"):
@@ -2550,6 +2701,11 @@ def render_investigation():
     show_saved_borders(saved_border_keys(saved, current))
     requirements = st.text_area("Requirements", key="requirements")
     issue = st.text_area("Customer issue", key="customer_issue")
+    prior = st.text_area(
+        "Previous issues and fixes",
+        key="previous_fixes",
+        placeholder="Earlier tickets on these subjects, and what was done",
+    )
     show_diagram(
         "Devices and connections",
         "connections",

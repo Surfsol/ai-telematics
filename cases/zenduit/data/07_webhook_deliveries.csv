@@ -1,0 +1,11 @@
+timestamp_utc,event_type,vehicle_id,attempt,http_status,response_error
+2026-12-06T15:42:01Z,position.updated,NS-214,1,200,
+2026-12-06T15:43:02Z,position.updated,NS-214,1,200,
+2026-12-06T15:44:02Z,position.updated,NS-214,1,200,
+2026-12-06T15:45:02Z,position.updated,NS-219,1,202,
+2026-12-06T15:46:02Z,position.updated,NS-227,1,200,
+2026-12-06T15:47:02Z,position.updated,NS-231,1,500,vehicle_state_conflict
+2026-12-06T15:47:05Z,position.updated,NS-231,2,500,vehicle_state_conflict
+2026-12-06T15:47:11Z,position.updated,NS-231,3,200,
+2026-12-06T15:48:02Z,position.updated,NS-244,1,200,
+2026-12-06T15:49:02Z,position.updated,NS-251,1,202,
