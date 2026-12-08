@@ -4335,3 +4335,29 @@ To-do's from the plan have already been created. Do not create them again. Mark 
 *Tuesday, Dec 8, 2026, 6:04 AM (UTC-3)*
 
 The Assistant response box is now as wide as the Folder field. Play, pause, and stop sit on the line under it. Refresh the app to see the wider box.
+
+### You
+
+*Tuesday, Dec 8, 2026, 6:15 AM (UTC-3)*
+
+Now I want to layout the thought process of the app step by step.  Lets start with organizing case files.: csv files are converted into pandas spreadsheets. search for requirements and customer ticket.  Previous tickets and fixes are loaded.  However we have not loaded a field for webhook.  we should make a field for webhook summary.  (info sent, response types, errors)
+
+### You
+
+*Tuesday, Dec 8, 2026, 6:25 AM (UTC-3)*
+
+Implement the plan as specified, it is attached for your reference. Do NOT edit the plan file itself.
+
+To-do's from the plan have already been created. Do not create them again. Mark them as in_progress as you work, starting with the first one. Don't stop until you have completed all the to-dos.
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 7:08 AM (UTC-3)*
+
+The temporary Streamlit check on port 8766 stopped. Your app on port 8501 is unchanged, and the Webhook summary field is still there.
+
+### You
+
+*Tuesday, Dec 8, 2026, 7:28 AM (UTC-3)*
+
+Lets lay out the thought process of the app.  1. Organize case files with requirements, customer issue, previous issues and fixes, webhook summary, plot out devices and connections, data normalization and identify any known subjects.  2. Convert csv files to pandas spreadsheets. Map out known gps data.  Plot seris charts (this graph I am uncertain of, how it might be able to help.  Thus far none of the steaming charts showed any relevant data, in what situation would it be useful.) 3. Idenitfy, define and make a diagram of possible points of failure.  4. Evaluate points of failure by
