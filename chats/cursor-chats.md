@@ -4361,3 +4361,200 @@ The temporary Streamlit check on port 8766 stopped. Your app on port 8501 is unc
 *Tuesday, Dec 8, 2026, 7:28 AM (UTC-3)*
 
 Lets lay out the thought process of the app.  1. Organize case files with requirements, customer issue, previous issues and fixes, webhook summary, plot out devices and connections, data normalization and identify any known subjects.  2. Convert csv files to pandas spreadsheets. Map out known gps data.  Plot seris charts (this graph I am uncertain of, how it might be able to help.  Thus far none of the steaming charts showed any relevant data, in what situation would it be useful.) 3. Idenitfy, define and make a diagram of possible points of failure.  4. Evaluate points of failure by
+
+### You
+
+*Tuesday, Dec 8, 2026, 7:58 AM (UTC-3)*
+
+what about conclusions and steps
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 7:58 AM (UTC-3)*
+
+Conclusions and Steps are the last two stages. They come after the points have been judged.
+
+**5. Conclusions** is the result of the evaluation, not another box to fill in. A changed or failed point becomes a theory when the hops that feed it are functioning and a peer that is fine does not show the same failure. A point with that same failure on a fine peer is marked not this theory. A point whose hop is still open waits. A point with no functioning evidence stays unknown. Each theory keeps its "To confirm" line under it.
+
+**6. Steps** is the editable list of what to do next, placed after the conclusions. On the Zenduit case that list is still empty. It also moves to the end of `case.md`, after the points, so the file follows the same order as the screen.
+
+### You
+
+*Tuesday, Dec 8, 2026, 8:00 AM (UTC-3)*
+
+what is your opinion of the process we have in the plan?
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 8:01 AM (UTC-3)*
+
+The order is the right investigation. What the customer needs, what the packet contains, where the path can break, the evidence for each hop, a conclusion the evidence is allowed to support, then the actions still open. Separating the name of a point from the judgment of that point is the part worth doing. A diagram of hops you have not scored yet is a map. A diagram of hops you have already called failed is an argument.
+
+Conclusions belong where the plan puts them, as a result rather than a box to fill. The rule is the right one for this kind of case: a changed or failed hop is a cause when the hops that feed it are functioning and a peer that is fine does not show the same failure. That is what keeps the Zenduit webhook from becoming the theory. NS-214 returned HTTP 200 and is still on the ticket, and NS-231's HTTP 500 recovered on the next attempt.
+
+Two places are weaker than the rest.
+
+**Steps will stay empty unless they start from "To confirm."** Conclusions already print the open check under each theory. A blank list after that asks you to copy those lines by hand. On the Zenduit case the list is empty for that reason. The stage is right. It should open with the "To confirm" lines already written, and you edit from there.
+
+**The reason fields do not affect the conclusion.** "Possible reasons it is the issue" and "Possible reasons it is not" are notes. Status, the evidence, the hops, and the peer decide the theory. That is fine if those notes are for you. They should not be presented as part of the rule.
+
+One practical risk: six points, each split into a naming block and an evaluation block, means the definition has scrolled away by the time you write the evidence. The stages should stay in this order. The name and definition of a point should still be visible on the evaluation block, so you are not judging a heading you can no longer see.
+
+The series-chart limit is the correct call. Speed and satellite count over time can show a drop. A line of HTTP codes cannot.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:00 AM (UTC-3)*
+
+This is true: 1. Conclusions belong where the plan puts them, as a result rather than a box to fill. 2. The reason fields do not affect the conclusion. "Possible reasons it is the issue" and "Possible reasons it is not" are notes. Status, the evidence, the hops, and the peer decide the theory. That is fine if those notes are for you. They should not be presented as part of the rule.   Maybe we can highlight they are just notes.     I am not sure I understand your suggestion for 'Conclusions already print the open check under each theory' and 'One practical risk'
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:00 AM (UTC-3)*
+
+The note fields can be labeled as notes. The other two points are about where a sentence appears on the screen, and I overstated one of them.
+
+**The practical risk is scrolling.** Stage 3 would list each point once, up top: the name, the one-sentence definition, and the hops. Stage 4 would be a second pass, further down, where you write the evidence. By the time you are on Webhook, the sentence "A webhook is a delivery of a stored position to the Northstar Dispatch Portal" has scrolled off. The evaluation block for that point should repeat the name and that definition at the top, so you are looking at the thing you are judging.
+
+**"To confirm" is the open check, and Conclusions prints it only under a theory.** Each changed point already has one. For this case they are:
+
+- GPS fix: compare the next valid fix for NS-214 and NS-227 with the coordinate the live map is still showing.
+- Live map: obtain the dispatch screenshot and compare it with that next valid fix.
+- Webhook: confirm the portal position for NS-214 after a delivery that returned HTTP 200.
+
+Conclusions copies one of those lines under a theory only when the rule accepts that point as a cause. On the Zenduit case the rule accepts none. GPS fix and Cellular session have no hops named, so Conclusions says to name the hops. Live map's hop is GPS fix, and GPS fix is still Changed, so Live map waits. Webhook is marked as the same failure on a peer that is fine. The three "To confirm" sentences stay on the point cards. The Steps box at the bottom stays empty.
+
+The suggestion was that Steps should not be a second blank list. Those "To confirm" sentences are already the next actions. Steps can open with them collected in one list, which you can edit. Conclusions is the wrong place to look for them until a point actually becomes a theory.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:10 AM (UTC-3)*
+
+I agree and I think the Conclusions are not really conclusions anyway.  Theory is more of a conclusion.  Lets plan this prior to doing the Case thought process.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:20 AM (UTC-3)*
+
+I do not want to change what a theory is, we already defined a theory and I do not want to change that.  We need to change Steps should not be a second blank list. Those "To confirm" sentences are already the next actions. Steps can open with them collected in one list, which you can edit.
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:21 AM (UTC-3)*
+
+The theory rule stays as it is. A theory is still a changed or failed point whose hops are functioning and whose failure is not on a peer that is fine. The Conclusions heading and the theory titles stay too.
+
+The change is only the Steps list. It is empty now, while the next actions are already written under To confirm. When Steps is empty, it opens with those sentences collected into one list:
+
+- GPS fix: Compare the next valid fix for NS-214 and NS-227 with the coordinate the live map is still showing.
+- Cellular session: Confirm the NS-214 session during the 05:15 Eastern coordinate repeat.
+- Live map: Obtain the dispatch screenshot and compare it with the next valid fix for NS-214 and NS-227.
+- Webhook: Confirm the portal position for NS-214 after a delivery that returned HTTP 200.
+
+Uplink and Ingest have no To confirm text, so they are left off. You can edit the list. A list that has already been saved is left as written.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:22 AM (UTC-3)*
+
+update steps
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:25 AM (UTC-3)*
+
+The Steps list now opens with the four To confirm lines already written:
+
+1. GPS fix: Compare the next valid fix for NS-214 and NS-227 with the coordinate the live map is still showing.
+2. Cellular session: Confirm the NS-214 session during the 05:15 Eastern coordinate repeat.
+3. Live map: Obtain the dispatch screenshot and compare it with the next valid fix for NS-214 and NS-227.
+4. Webhook: Confirm the portal position for NS-214 after a delivery that returned HTTP 200.
+
+Uplink and Ingest have no To confirm text, so they are left off. You can edit the list. A list that has already been saved is left as written. If Steps is empty, the app fills it from those lines.
+
+The app on port 8501 is not running, so the page could not be reloaded. Start it again to see the list.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:26 AM (UTC-3)*
+
+Today, what information do Conclusions come from?
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:26 AM (UTC-3)*
+
+Conclusions are computed from the points on the form. They do not read the requirements, the customer issue, the webhook summary, the tables, the map, or the Steps list.
+
+`cause_report` in `app.py` looks at six fields on each point:
+
+- **Name.** This is the label in the conclusion, and the name a hop has to match.
+- **Status.** Only a point marked Changed or Failed is considered. A Functioning point is silent, except as a hop that can clear the path for another point.
+- **Evidence it is functioning.** This is used for one check. A point marked Functioning with no evidence lines is treated as Unknown.
+- **Same failure on a peer that is fine.** If that box is checked, the point is not a theory.
+- **Hops that feed this point.** Each line has to be the name of another point, and that point has to be Functioning.
+- **To confirm.** This sentence is copied under a theory only after the point passes the rule.
+
+The written peer note, the failed-evidence sentences, both reason notes, the definition, and the sequence are not read.
+
+On the Zenduit case that produces no theory. GPS fix and Cellular session are Changed and have no hops, so Conclusions says to name the hops. Live map is Changed and its hop is GPS fix, which is still Changed, so Live map waits. Webhook is Changed and the peer box is checked, so it has the same failure on a peer that is fine. Uplink and Ingest are Functioning, so they do not appear.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:28 AM (UTC-3)*
+
+I think that section is not really helping.  Do you think it is useful?
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:29 AM (UTC-3)*
+
+The rule is useful. The Conclusions section, as it prints today, is not.
+
+It only restates the status, the hops, and the peer checkbox you already set on each point. On this case that comes out as four form reminders: name the hops for GPS fix, name the hops for Cellular session, Live map waits because GPS fix is still Changed, and Webhook has the same failure on a peer that is fine. None of that uses the evidence you wrote. The To confirm sentences, which are the useful part, stay off this section because no point has become a theory. Those sentences are now in Steps.
+
+The section earns its place only when a point passes the rule. Then it can say one thing you would otherwise have to assemble yourself: this point is a theory, the hops that feed it are functioning, and this is what is still open. Until that happens, the cards already show the same facts, and Conclusions adds a second copy in vaguer words.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:31 AM (UTC-3)*
+
+I don't want to change any rules, but I want to remove that section because it is not useful to look at.
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:31 AM (UTC-3)*
+
+The Conclusions block can come off the screen without touching the rule. `cause_report` still decides a theory the same way: a changed or failed point, hops that are functioning, and the peer box. That function is only used to paint this section.
+
+The section is the **Conclusions** heading and the lines under it, drawn by `show_causes` at the end of the points. Removing that one call hides it. The point cards, the To confirm lines, and the Steps list stay.
+
+I’m in Ask mode, so I can’t edit the app. Switch to Agent mode if you want that section removed.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:32 AM (UTC-3)*
+
+remove
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:33 AM (UTC-3)*
+
+The Conclusions section is off the screen. The theory rule is unchanged: a changed or failed point whose hops are functioning, and whose failure is not on a peer that is fine, is still a theory in the code. It is just no longer printed.
+
+The point cards and the Steps list are still there. Steps still shows the four To confirm lines.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:36 AM (UTC-3)*
+
+make a commit message
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:37 AM (UTC-3)*
+
+Fill an empty Steps list from each point's To confirm line, and stop showing the Conclusions section that only restated the form.
+
+That covers the `app.py` changes. The case files are ignored, so the Zenduit Steps text is not in this commit. Leave out `chats/cursor-chats.md` and the `__pycache__` file.

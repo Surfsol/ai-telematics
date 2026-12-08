@@ -2557,6 +2557,37 @@ def steps_to_text(steps) -> str:
     return "\n".join(f"{index}. {line}" for index, line in enumerate(lines, start=1))
 
 
+def steps_from_points(points: list[dict]) -> list[str]:
+    rows = []
+    for point in points:
+        name = " ".join(str(point.get("name") or "").split())
+        confirm = " ".join(str(point.get("fix") or "").split())
+        if not confirm:
+            continue
+        rows.append(f"{name}: {confirm}" if name else confirm)
+    return rows
+
+
+def ensure_steps_from_points():
+    if str(st.session_state.get("steps_text") or "").strip():
+        return
+    points = [point_from_state(index) for index in range(len(st.session_state.get("points") or []))]
+    text = steps_to_text(steps_from_points(points))
+    if not text:
+        return
+    st.session_state.steps_text = text
+    st.session_state.steps = steps_from_text(text)
+    saved = st.session_state.get("saved_case_fields")
+    folder_name = st.session_state.get("open_case_folder", "")
+    path = CASES_DIR / folder_name / "case.md" if folder_name else None
+    file_steps = ""
+    if path is not None and path.is_file():
+        file_steps = steps_to_text(parse_case_md(path.read_text(encoding="utf-8")).get("steps") or [])
+    if isinstance(saved, dict) and not str(saved.get("steps") or "").strip() and file_steps == text:
+        saved["steps"] = text
+        st.session_state.saved_case_fields = saved
+
+
 def current_steps() -> list[str]:
     if "steps_text" in st.session_state:
         return steps_from_text(st.session_state.steps_text)
@@ -2850,10 +2881,12 @@ def apply_case_state(case: dict):
     st.session_state.connections = diagram_source(case.get("connections", ""))
     st.session_state.file_zone = str(case.get("file_zone") or "")
     st.session_state.customer_zone = str(case.get("customer_zone") or "")
-    steps = [str(item or "") for item in case.get("steps", [])]
+    steps = [str(item or "").strip() for item in case.get("steps", []) if str(item or "").strip()]
     points = [clean_point(item) for item in case.get("points", [])]
-    st.session_state.steps = [text.strip() for text in steps if text.strip()]
-    st.session_state.steps_text = steps_to_text(st.session_state.steps)
+    if not steps:
+        steps = steps_from_points(points)
+    st.session_state.steps = steps
+    st.session_state.steps_text = steps_to_text(steps)
     st.session_state.points = [{} for _ in points]
     st.session_state.case_files = list(case.get("tables", []))
     st.session_state.open_case_folder = case.get("folder", "")
@@ -3370,7 +3403,6 @@ def render_points():
                     st.rerun()
     if evidence_rewrite:
         st.rerun()
-    show_causes([point_from_state(index) for index in range(len(st.session_state.points))])
 
 
 def hydrate_points():
@@ -3563,6 +3595,7 @@ def render_investigation():
     show_gps_map()
     show_series_chart()
     render_points()
+    ensure_steps_from_points()
     if "pending_steps_text" in st.session_state:
         st.session_state.steps_text = st.session_state.pop("pending_steps_text")
     elif "steps_text" not in st.session_state:
