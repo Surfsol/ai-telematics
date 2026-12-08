@@ -1,2 +1,0 @@
-at_utc,job_id,actor,comment,device_id,field,old_value,new_value,device_ack
-2026-11-16T11:02:38Z,cfg-7741,r.almeida,move spare DEV-4419 to staging,DEV-4418,account_id,acct_norte,acct_norte_staging,acked
