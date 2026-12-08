@@ -331,6 +331,377 @@ _VEHICLE_COLOR = st.components.v2.component(
     js=_VEHICLE_COLOR_JS,
 )
 
+_LISTEN_JS = r"""
+export default function (component) {
+  const { parentElement, key } = component
+  const playBtn = parentElement.querySelector("[data-act=play]")
+  const pauseBtn = parentElement.querySelector("[data-act=pause]")
+  const stopBtn = parentElement.querySelector("[data-act=stop]")
+  if (!playBtn || !pauseBtn || !stopBtn) return
+  const id = key || ""
+
+  if (!document.getElementById("case-speak-mark-style")) {
+    const style = document.createElement("style")
+    style.id = "case-speak-mark-style"
+    style.textContent = "mark.case-speak-word { background: #ffe0b2; color: inherit; }"
+    document.head.appendChild(style)
+  }
+
+  const speechState = () => window.__caseSpeak || (window.__caseSpeak = {
+    id: "",
+    token: 0,
+    playing: false,
+    paused: false,
+    parts: [],
+    resumeAt: 0,
+    target: "",
+    highlight: "",
+    domFrom: 0,
+    domNext: 0,
+  })
+  const watchers = () => window.__caseSpeakWatchers || (window.__caseSpeakWatchers = new Map())
+
+  const notify = () => {
+    for (const paint of watchers().values()) paint()
+  }
+
+  const readText = () => {
+    const payload = component.data || {}
+    if (typeof payload.text === "string") return payload.text.replace(/`/g, "")
+    const target = payload.target || ""
+    if (!target) return ""
+    const root = document.querySelector(".st-key-" + target)
+    if (!root) return ""
+    const area = root.querySelector("textarea")
+    if (area) return area.value || ""
+    const field = root.querySelector("input:not([type=checkbox]):not([type=radio])")
+    return field ? field.value || "" : ""
+  }
+
+  const piecesOf = (text) => {
+    const pieces = []
+    const lineRe = /[^\r\n]+/g
+    let lineMatch
+    while ((lineMatch = lineRe.exec(text))) {
+      const raw = lineMatch[0]
+      const lead = raw.match(/^\s*/)[0].length
+      const core = raw.slice(lead).trimEnd()
+      if (!core) continue
+      const coreBase = lineMatch.index + lead
+      const bounds = [0]
+      const splitRe = /(?<!\d)(?<=[.!?])\s+/g
+      let split
+      while ((split = splitRe.exec(core))) bounds.push(split.index + split[0].length)
+      bounds.push(core.length)
+      for (let i = 0; i < bounds.length - 1; i += 1) {
+        let from = bounds[i]
+        const to = bounds[i + 1]
+        while (from < to && /\s/.test(core[from])) from += 1
+        let endBound = to
+        while (endBound > from && /\s/.test(core[endBound - 1])) endBound -= 1
+        let cursor = from
+        while (cursor < endBound) {
+          if (endBound - cursor <= 220) {
+            pieces.push({ text: core.slice(cursor, endBound), start: coreBase + cursor })
+            break
+          }
+          let cut = core.lastIndexOf(", ", cursor + 220)
+          if (cut < cursor + 40) cut = core.lastIndexOf(" ", cursor + 220)
+          if (cut < cursor + 40) cut = cursor + 220
+          let end = cut
+          while (end > cursor && /\s/.test(core[end - 1])) end -= 1
+          if (end <= cursor) end = Math.min(endBound, cursor + 220)
+          pieces.push({ text: core.slice(cursor, end), start: coreBase + cursor })
+          cursor = cut
+          while (cursor < endBound && /[,\s]/.test(core[cursor])) cursor += 1
+        }
+      }
+    }
+    return pieces
+  }
+
+  const pieceIndexFor = (parts, abs) => {
+    for (let i = 0; i < parts.length; i += 1) {
+      const next = parts[i + 1]
+      if (!next || abs < next.start) return i
+    }
+    return parts.length
+  }
+
+  const wordLen = (spoken, index) => {
+    let end = index
+    while (end < spoken.length && !/\s/.test(spoken[end])) end += 1
+    return Math.max(1, end - index)
+  }
+
+  const clearMarks = () => {
+    document.querySelectorAll("mark.case-speak-word").forEach((mark) => {
+      const parent = mark.parentNode
+      if (!parent) return
+      while (mark.firstChild) parent.insertBefore(mark.firstChild, mark)
+      parent.removeChild(mark)
+      parent.normalize()
+    })
+  }
+
+  const clearSelection = (target) => {
+    if (!target) return
+    const root = document.querySelector(".st-key-" + target)
+    const area = root && (root.querySelector("textarea") || root.querySelector("input:not([type=checkbox]):not([type=radio])"))
+    if (!area || area.selectionStart === area.selectionEnd) return
+    const pos = area.selectionEnd
+    area.setSelectionRange(pos, pos)
+  }
+
+  const selectField = (target, start, length) => {
+    const root = document.querySelector(".st-key-" + target)
+    const area = root && (root.querySelector("textarea") || root.querySelector("input:not([type=checkbox]):not([type=radio])"))
+    if (!area) return
+    const end = Math.min(area.value.length, start + length)
+    if (document.activeElement !== area) area.focus({ preventScroll: true })
+    area.setSelectionRange(start, Math.max(start, end))
+  }
+
+  const markShown = (root, word, from) => {
+    clearMarks()
+    if (!word) return from
+    const nodes = []
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = walker.nextNode())) nodes.push(node)
+    let cum = 0
+    for (const textNode of nodes) {
+      const value = textNode.nodeValue || ""
+      const start = cum
+      cum += value.length
+      if (cum < from) continue
+      let at = value.indexOf(word, Math.max(0, from - start))
+      while (at >= 0) {
+        const before = at === 0 ? "" : value[at - 1]
+        const after = value[at + word.length] || ""
+        if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) break
+        at = value.indexOf(word, at + 1)
+      }
+      if (at < 0) continue
+      const range = document.createRange()
+      range.setStart(textNode, at)
+      range.setEnd(textNode, at + word.length)
+      const mark = document.createElement("mark")
+      mark.className = "case-speak-word"
+      try {
+        range.surroundContents(mark)
+      } catch (error) {
+        return from
+      }
+      mark.scrollIntoView({ block: "nearest", inline: "nearest" })
+      return start + at
+    }
+    return -1
+  }
+
+  const paint = () => {
+    const current = speechState()
+    playBtn.classList.toggle("is-playing", !!(current.id === id && current.playing))
+  }
+  watchers().set(id, paint)
+  paint()
+
+  const begin = (fromAbs, fresh) => {
+    const synth = window.speechSynthesis
+    if (!synth) return
+    const text = readText()
+    if (!text.trim()) return
+    const current = speechState()
+    const previousTarget = current.target
+    if (fresh || current.id !== id) {
+      clearMarks()
+      if (previousTarget && previousTarget !== ((component.data || {}).target || "")) clearSelection(previousTarget)
+    }
+    current.token += 1
+    const token = current.token
+    const payload = component.data || {}
+    current.id = id
+    current.playing = true
+    current.paused = false
+    current.target = payload.target || ""
+    current.highlight = payload.highlight || ""
+    if (fresh) {
+      current.parts = piecesOf(text)
+      current.domFrom = 0
+      current.domNext = 0
+      fromAbs = current.parts.length ? current.parts[0].start : 0
+    }
+    if (!current.parts.length) {
+      current.playing = false
+      current.paused = false
+      current.id = ""
+      notify()
+      return
+    }
+    current.resumeAt = fromAbs
+    synth.cancel()
+    notify()
+
+    const speakAt = (index, abs) => {
+      if (current.id !== id || current.token !== token) return
+      if (index >= current.parts.length) {
+        current.playing = false
+        current.paused = false
+        current.id = ""
+        clearMarks()
+        clearSelection(current.target)
+        notify()
+        return
+      }
+      const piece = current.parts[index]
+      let local = Math.max(0, abs - piece.start)
+      let spoken = piece.text.slice(local)
+      const lead = spoken.length - spoken.trimStart().length
+      spoken = spoken.trim()
+      if (!spoken) {
+        const next = current.parts[index + 1]
+        speakAt(index + 1, next ? next.start : abs)
+        return
+      }
+      const absStart = piece.start + local + lead
+      const utterance = new SpeechSynthesisUtterance(spoken)
+      const show = (localIndex, length) => {
+        if (current.token !== token) return
+        const at = absStart + localIndex
+        current.resumeAt = at
+        if (current.target) {
+          selectField(current.target, at, length)
+          return
+        }
+        if (!current.highlight) return
+        const root = document.querySelector(".st-key-" + current.highlight)
+        if (!root) return
+        const word = spoken.slice(localIndex, localIndex + length)
+        const found = markShown(root, word, current.domNext || 0)
+        if (found < 0) return
+        current.domFrom = found
+        current.domNext = found + word.length
+      }
+      utterance.onboundary = (event) => {
+        if (current.token !== token || current.id !== id) return
+        if (event.name && event.name !== "word") return
+        if (event.charIndex === 0 && current.resumeAt === absStart) return
+        const length = event.charLength > 0 ? event.charLength : wordLen(spoken, event.charIndex)
+        show(event.charIndex, length)
+      }
+      utterance.onend = () => {
+        if (current.token !== token || current.id !== id) return
+        const next = current.parts[index + 1]
+        speakAt(index + 1, next ? next.start : 0)
+      }
+      show(0, wordLen(spoken, 0))
+      synth.speak(utterance)
+    }
+    window.setTimeout(() => speakAt(pieceIndexFor(current.parts, fromAbs), fromAbs), 0)
+  }
+
+  playBtn.onclick = () => {
+    const current = speechState()
+    if (current.id === id && current.paused) {
+      begin(current.resumeAt, false)
+      return
+    }
+    begin(0, true)
+  }
+
+  pauseBtn.onclick = () => {
+    const synth = window.speechSynthesis
+    const current = speechState()
+    if (!synth || current.id !== id || !current.playing) return
+    current.playing = false
+    current.paused = true
+    current.domNext = current.domFrom || 0
+    current.token += 1
+    synth.cancel()
+    notify()
+  }
+
+  stopBtn.onclick = () => {
+    const synth = window.speechSynthesis
+    const current = speechState()
+    if (current.id !== id) return
+    const target = current.target
+    current.token += 1
+    current.playing = false
+    current.paused = false
+    current.id = ""
+    current.domFrom = 0
+    current.domNext = 0
+    if (synth) synth.cancel()
+    clearMarks()
+    clearSelection(target)
+    notify()
+  }
+
+  return () => {
+    watchers().delete(id)
+    const current = window.__caseSpeak
+    if (!current || current.id !== id) return
+    const target = current.target
+    current.token += 1
+    current.playing = false
+    current.paused = false
+    current.id = ""
+    if (window.speechSynthesis) window.speechSynthesis.cancel()
+    clearMarks()
+    clearSelection(target)
+    notify()
+  }
+}
+"""
+
+_LISTEN_HTML = """
+<div class="row">
+  <button type="button" data-act="play" aria-label="Play"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></button>
+  <button type="button" data-act="pause" aria-label="Pause"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button>
+  <button type="button" data-act="stop" aria-label="Stop"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6 6h12v12H6z"/></svg></button>
+</div>
+"""
+
+_LISTEN = st.components.v2.component(
+    "listen",
+    html=_LISTEN_HTML,
+    css="""
+.row { display: flex; gap: 0.25rem; }
+button {
+  font: inherit;
+  color: var(--st-text-color);
+  background: var(--st-secondary-background-color);
+  border: 1px solid var(--st-primary-color);
+  border-radius: 0.5rem;
+  padding: 0.28rem 0.35rem;
+  cursor: pointer;
+  line-height: 0;
+}
+button.is-playing {
+  background: #f57c00;
+  border-color: #f57c00;
+  color: #fff;
+}
+:host { display: block; width: fit-content; }
+""",
+    js=_LISTEN_JS,
+)
+
+
+def listen(*, key: str, target: str = "", text: str | None = None, highlight: str = ""):
+    payload = {"target": target, "highlight": highlight}
+    if text is not None:
+        payload["text"] = text
+    _LISTEN(data=payload, key=key, width="content", height="content")
+
+
+def spoken_text_area(label: str, *, key: str, **kwargs):
+    with st.container(horizontal=True, vertical_alignment="top"):
+        text = st.text_area(label, key=key, **kwargs)
+        listen(target=key, key=f"listen_{key}")
+    return text
+
 
 def load_csv(path: Path) -> pd.DataFrame:
     # An unquoted comma in a field makes pandas treat the first column as the index.
@@ -1206,46 +1577,70 @@ def functioning_hops_sentence(hops: list[str]) -> str:
     return ", ".join(names[:-1]) + f", and {names[-1]} are functioning."
 
 
-def show_causes(points: list[dict]):
+def conclusion_items(points: list[dict]) -> list[dict]:
     notes = cause_report(points)
     unknown = [
         str(point.get("name") or "").strip() or "Unnamed point"
         for point in points
         if effective_status(point) == "Unknown"
     ]
-    if not notes and not unknown:
-        return
-    st.markdown("**Conclusions**")
+    items = []
     theory = 0
     has_theory = any(note["kind"] == "cause" for note in notes)
     for note in notes:
         if note["kind"] == "cause":
             theory += 1
-            st.success(
-                functioning_hops_sentence(note["hops"]),
-                title=f"Theory {theory} — Cause: {note['name']}.",
-            )
+            title = f"Theory {theory} — Cause: {note['name']}."
+            body = functioning_hops_sentence(note["hops"])
+            items.append({"widget": "success", "title": title, "body": body, "speech": f"{title} {body}"})
             if note["fix"]:
-                st.markdown(f"**To confirm.** {note['fix']}")
+                items.append({"widget": "markdown", "body": f"**To confirm.** {note['fix']}", "speech": f"To confirm. {note['fix']}"})
         elif note["kind"] == "peer":
             if has_theory:
-                st.info(
-                    "The same failure is on a peer that is fine.",
-                    title=f"Not this theory: {note['name']}.",
-                )
+                title = f"Not this theory: {note['name']}."
+                body = "The same failure is on a peer that is fine."
+                items.append({"widget": "info", "title": title, "body": body, "speech": f"{title} {body}"})
             else:
-                st.info(f"{note['name']} has the same failure on a peer that is fine.")
+                body = f"{note['name']} has the same failure on a peer that is fine."
+                items.append({"widget": "info", "body": body, "speech": body})
         elif note["kind"] == "unnamed":
-            st.info(f"Name the hops that feed {note['name']} before it can be a theory.")
+            body = f"Name the hops that feed {note['name']} before it can be a theory."
+            items.append({"widget": "info", "body": body, "speech": body})
         elif note["kind"] == "upstream":
             parts = []
             if note["missing"]:
                 parts.append("no point named " + ", ".join(note["missing"]))
             if note["blocked"]:
                 parts.append(", ".join(note["blocked"]) + " still open")
-            st.info(f"{note['name']} waits on its hops: " + "; ".join(parts) + ".")
+            body = f"{note['name']} waits on its hops: " + "; ".join(parts) + "."
+            items.append({"widget": "info", "body": body, "speech": body})
     if unknown:
-        st.info("No functioning evidence yet for " + ", ".join(unknown) + ".")
+        body = "No functioning evidence yet for " + ", ".join(unknown) + "."
+        items.append({"widget": "info", "body": body, "speech": body})
+    return items
+
+
+def show_causes(points: list[dict]):
+    items = conclusion_items(points)
+    if not items:
+        return
+    with st.container(horizontal=True, vertical_alignment="top"):
+        st.markdown("**Conclusions**")
+        listen(
+            text=" ".join(item["speech"] for item in items),
+            highlight="conclusions_text",
+            key="listen_conclusions",
+        )
+    with st.container(key="conclusions_text"):
+        for item in items:
+            if item["widget"] == "success":
+                st.success(item["body"], title=item["title"])
+            elif item["widget"] == "markdown":
+                st.markdown(item["body"])
+            elif item.get("title"):
+                st.info(item["body"], title=item["title"])
+            else:
+                st.info(item["body"])
 
 
 def clock_zone(name: str) -> ZoneInfo | None:
@@ -1476,7 +1871,7 @@ def show_clocks():
         if path is not None and path.is_file():
             text = parse_case_md(path.read_text(encoding="utf-8")).get("normalization", "")
         st.session_state.normalization = text
-    st.text_area(
+    spoken_text_area(
         "Normalization",
         key="normalization",
         height="content",
@@ -2547,7 +2942,7 @@ def render_points():
             fields, actions = st.columns([5, 1], vertical_alignment="top")
             with fields:
                 st.text_input("Point", key=f"point_name_{index}")
-                st.text_area(
+                spoken_text_area(
                     "Definition",
                     key=f"definition_{index}",
                     height="content",
@@ -2559,37 +2954,37 @@ def render_points():
                     height="content",
                     placeholder="One point name per line",
                 )
-                functioning = st.text_area(
+                functioning = spoken_text_area(
                     "Evidence it is functioning",
                     key=f"functioning_{index}",
                     height="content",
                     placeholder="File name: one piece of evidence",
                 )
-                failed = st.text_area(
+                failed = spoken_text_area(
                     "Evidence it failed",
                     key=f"failed_{index}",
                     height="content",
                     placeholder="File name: one piece of evidence",
                 )
-                reasons = st.container(horizontal=True)
-                reasons.text_area(
-                    "Possible reasons it is not the issue",
-                    key=f"not_issue_{index}",
-                    height="content",
-                    placeholder="One reason per line",
-                )
-                reasons.text_area(
-                    "Possible reasons it is the issue",
-                    key=f"causes_{index}",
-                    height="content",
-                    placeholder="One reason per line",
-                )
+                with st.container(horizontal=True, vertical_alignment="top"):
+                    spoken_text_area(
+                        "Possible reasons it is not the issue",
+                        key=f"not_issue_{index}",
+                        height="content",
+                        placeholder="One reason per line",
+                    )
+                    spoken_text_area(
+                        "Possible reasons it is the issue",
+                        key=f"causes_{index}",
+                        height="content",
+                        placeholder="One reason per line",
+                    )
                 for field, body in (("functioning", functioning), ("failed", failed)):
                     canonical = evidence_to_text(evidence_lines(body or ""))
                     if (body or "").strip() != canonical:
                         st.session_state[f"pending_{field}_{index}"] = canonical
                         evidence_rewrite = True
-                st.text_area("Peer that is fine", key=f"peer_{index}")
+                spoken_text_area("Peer that is fine", key=f"peer_{index}")
                 st.checkbox("Same failure on a peer that is fine", key=f"peer_same_{index}")
                 status = st.segmented_control(
                     "Status",
@@ -2611,7 +3006,7 @@ def render_points():
                         f"Sequence for {st.session_state.get(f'point_name_{index}', '') or f'point {index + 1}'}",
                     )
                 if shown in {"Failed", "Changed"}:
-                    st.text_area("To confirm", key=f"fix_{index}", height="content", persist_state="session")
+                    spoken_text_area("To confirm", key=f"fix_{index}", height="content", persist_state="session")
             with actions:
                 st.button("Save point", key=f"save_point_{index}")
                 if st.button("Remove point", key=f"remove_point_{index}"):
@@ -2699,9 +3094,9 @@ def render_investigation():
             st.success(f"Saved {folder_name}")
             st.rerun()
     show_saved_borders(saved_border_keys(saved, current))
-    requirements = st.text_area("Requirements", key="requirements")
-    issue = st.text_area("Customer issue", key="customer_issue")
-    prior = st.text_area(
+    spoken_text_area("Requirements", key="requirements")
+    spoken_text_area("Customer issue", key="customer_issue")
+    spoken_text_area(
         "Previous issues and fixes",
         key="previous_fixes",
         placeholder="Earlier tickets on these subjects, and what was done",
@@ -2810,7 +3205,7 @@ def render_investigation():
         st.session_state.steps_text = st.session_state.pop("pending_steps_text")
     elif "steps_text" not in st.session_state:
         st.session_state.steps_text = steps_to_text(current_steps())
-    steps_body = st.text_area("Steps", key="steps_text", height="content", placeholder="1. First step")
+    steps_body = spoken_text_area("Steps", key="steps_text", height="content", placeholder="1. First step")
     steps_canonical = steps_to_text(steps_from_text(steps_body or ""))
     if (steps_body or "").strip() != steps_canonical:
         st.session_state.pending_steps_text = steps_canonical
@@ -2908,7 +3303,15 @@ def main():
         st.caption(noted_path)
     description = str(catalog.get(selected, {}).get("description") or "").strip()
     if description:
-        st.markdown(description)
+        prose, control = st.columns([3, 1], vertical_alignment="top")
+        with prose.container(key="table_description_text"):
+            st.markdown(description)
+        with control:
+            listen(
+                text=description.replace("`", ""),
+                highlight="table_description_text",
+                key="listen_table_description",
+            )
     pandas_shape = (len(current), len(current.columns))
     source = Path(st.session_state.table_paths.get(selected, ""))
     case_dir = open_case_dir()
