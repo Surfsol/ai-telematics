@@ -1,9 +1,0 @@
-vehicle_id,device_serial,model,firmware,last_heartbeat,apn_profile,reporting_interval_seconds,gps_enabled,ignition_input_enabled,current_vehicle_assignment
-NS-214,ZD-TM-883104,TM-4G,3.14.2,2026-12-07 06:08 EST,Northstar-LTE,60,yes,yes,NS-214
-NS-219,ZD-TM-883109,TM-4G,3.14.2,2026-12-07 05:52 EST,Northstar-LTE,60,yes,yes,NS-219
-NS-227,ZD-TM-883116,TM-4G,3.14.2,2026-12-07 06:10 EST,Northstar-LTE,60,yes,yes,NS-227
-NS-231,ZD-TM-883122,TM-4G,3.15.0,2026-12-07 06:11 EST,Northstar-LTE,60,yes,yes,NS-231
-NS-244,ZD-TM-883137,TM-4G,3.14.2,2026-12-07 04:37 EST,Northstar-LTE,60,yes,yes,NS-244
-NS-251,ZD-TM-883145,TM-4G,3.15.0,2026-12-07 06:03 EST,Northstar-LTE,60,yes,yes,NS-251
-NS-260,ZD-TM-883153,TM-4G,3.14.2,2026-12-07 06:12 EST,Northstar-LTE,60,yes,yes,NS-260
-NS-271,ZD-TM-883164,TM-4G,3.15.0,2026-12-07 05:49 EST,Northstar-LTE,60,yes,yes,NS-271
