@@ -1669,8 +1669,12 @@ def show_gps_map():
     st.pydeck_chart(deck, alt="Vehicle tracks")
 
 
-def show_diagram(label: str, key: str, placeholder: str, alt: str):
-    text = st.text_area(label, key=key, height="content", placeholder=placeholder, persist_state="session")
+def show_diagram(label: str, key: str, placeholder: str, alt: str, *, edit: bool = True):
+    if edit:
+        text = st.text_area(label, key=key, height="content", placeholder=placeholder, persist_state="session")
+    else:
+        st.markdown(f"**{label}**")
+        text = st.session_state.get(key, "")
     body = diagram_source(text or "")
     if body:
         st.mermaid_chart(body, alt=alt)
@@ -2145,6 +2149,158 @@ def numeric_series_columns(frame: pd.DataFrame) -> list:
     return found
 
 
+def show_evidence_table(tables, names):
+    catalog = read_catalog()
+    if "pending_view" in st.session_state:
+        st.session_state.view_name = st.session_state.pop("pending_view")
+    if st.session_state.get("view_name") not in names:
+        st.session_state.view_name = names[0]
+    selected = st.selectbox("Table", names, key="view_name", width=240)
+    current = tables[selected]
+    noted_path = st.session_state.table_paths.get(selected) or catalog.get(selected, {}).get("path", "")
+    if noted_path:
+        st.caption(noted_path)
+    description = str(catalog.get(selected, {}).get("description") or "").strip()
+    if description:
+        prose, control = st.columns([3, 1], vertical_alignment="top")
+        with prose.container(key="table_description_text"):
+            st.markdown(description)
+        with control:
+            listen(
+                text=description.replace("`", ""),
+                highlight="table_description_text",
+                key="listen_table_description",
+            )
+    pandas_shape = (len(current), len(current.columns))
+    source = Path(st.session_state.table_paths.get(selected, ""))
+    case_dir = open_case_dir()
+    merged_dir = (case_dir / "merged").resolve() if case_dir is not None else None
+    merged_file = source.is_file() and merged_dir is not None and source.parent.resolve() == merged_dir
+    if source.is_file() and not merged_file:
+        try:
+            stdlib = stdlib_shape(source)
+        except Exception as exc:
+            st.write(f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns")
+            st.error(f"stdlib count failed: {exc}")
+        else:
+            if pandas_shape == stdlib:
+                st.markdown(
+                    f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns :green[match]"
+                )
+            else:
+                st.write(
+                    f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns"
+                )
+                st.write(f"stdlib {stdlib[0]} rows, {stdlib[1]} columns differ")
+    else:
+        st.write(f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns")
+    columns = list(current.columns)
+    st.session_state.setdefault("filter_count", 1)
+    if "pending_filter_rows" in st.session_state:
+        assign_filter_rows(st.session_state.pop("pending_filter_rows"), columns)
+    if st.session_state.get("filter_for_table") != selected:
+        st.session_state.filter_for_table = selected
+        st.session_state.applied_filters = None
+        st.session_state.applied_filter_table = ""
+        for index in range(int(st.session_state.filter_count)):
+            column_key = f"filter_column_{index}"
+            if st.session_state.get(column_key) not in columns and columns:
+                st.session_state[column_key] = columns[0]
+    for index in range(int(st.session_state.filter_count)):
+        filter_row = st.container(horizontal=True, vertical_alignment="bottom")
+        if index:
+            filter_row.segmented_control(
+                "Match",
+                ["and", "or"],
+                default="and",
+                key=f"filter_join_{index}",
+            )
+        filter_row.selectbox("Filter column", columns, key=f"filter_column_{index}")
+        filter_row.text_input("Contains", key=f"filter_text_{index}")
+        if index and filter_row.button("Remove", key=f"remove_filter_{index}"):
+            rows = read_filter_rows()
+            del rows[index]
+            st.session_state.pending_filter_rows = rows
+            st.rerun()
+    applied = st.session_state.get("applied_filters")
+    filter_active = bool(applied) and st.session_state.get("applied_filter_table") == selected
+    filter_actions = st.container(horizontal=True, vertical_alignment="bottom")
+    if filter_actions.button("Add filter"):
+        rows = read_filter_rows()
+        rows.append({"join": "and", "column": columns[0] if columns else "", "text": ""})
+        st.session_state.pending_filter_rows = rows
+        st.rerun()
+    if filter_actions.button(
+        "Apply filter",
+        type="primary" if filter_active else "secondary",
+    ):
+        rows = read_filter_rows()
+        message = filters_ready(rows, columns)
+        if message:
+            st.error(message)
+        else:
+            st.session_state.applied_filters = rows
+            st.session_state.applied_filter_table = selected
+            st.rerun()
+    if filter_actions.button("Clear filter"):
+        st.session_state.applied_filters = None
+        st.session_state.applied_filter_table = ""
+        st.rerun()
+    shown = filtered_frame(current, applied) if filter_active else current
+    entire_col, filtered_col = st.columns(2)
+    if entire_col.button("Add entire table"):
+        remember_case_table(current, selected, filtered=False, note="entire")
+    if filtered_col.button("Add filtered table"):
+        if not filter_active:
+            st.error("Apply the filter first.")
+        else:
+            remember_case_table(shown, selected, filtered=True, note=filter_note(applied))
+    st.caption(f"Showing {len(shown)} of {len(current)} rows")
+    source = subject_source()
+    view = with_clocks(shown, st.session_state.get("file_zone", ""), st.session_state.get("customer_zone", ""))
+    view = with_subjects(view, subject_index(source[1]) if source else {})
+    st.dataframe(view, hide_index=True, alt="Evidence rows")
+    st.download_button(
+        "Download xlsx",
+        data=to_xlsx_bytes(current),
+        file_name=f"{safe_filename(selected)}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+def show_merge_tables(tables):
+    if not tables:
+        st.info("Choose a folder, or paste a path and click Load.")
+        return
+    names = list(tables)
+    left_name = st.selectbox("Left table", names, key="left_name")
+    right_name = st.selectbox("Right table", names, key="right_name")
+    common = sorted(set(tables[left_name].columns) & set(tables[right_name].columns))
+    if "match_on" in st.session_state:
+        st.session_state.match_on = [c for c in st.session_state.match_on if c in common]
+    keys = st.multiselect("Match on", common, key="match_on")
+    how = st.selectbox("Join", ["left", "inner", "outer"])
+    result_name = st.text_input("Save as", value="merged")
+    if st.button("Apply Merge", key="run_merge", type="primary"):
+        if not keys:
+            st.error("Pick at least one column to match on.")
+        elif not result_name.strip():
+            st.error("Name the new table.")
+        elif open_case_dir() is None:
+            st.error("Save the case first.")
+        else:
+            merged = merge_tables(tables[left_name], tables[right_name], keys, how)
+            name = result_name.strip()
+            saved = save_merged_table(name, merged)
+            if saved is None:
+                st.error("Save the case first.")
+            else:
+                st.session_state.tables[name] = merged
+                st.session_state.table_paths[name] = str(saved.resolve())
+                st.session_state.pending_view = name
+                st.rerun()
+
+
 def show_subjects():
     source = subject_source()
     if source is None:
@@ -2161,8 +2317,8 @@ def show_series_chart():
     tables = st.session_state.get("tables") or {}
     options = [name for name, frame in tables.items() if time_columns(frame) and numeric_series_columns(frame)]
     if not options:
+        st.caption("No series to chart.")
         return
-    st.markdown("**Series**")
     if st.session_state.get("series_table") not in options:
         st.session_state.series_table = options[0]
     selected = st.selectbox("Series table", options, key="series_table")
@@ -3355,19 +3511,6 @@ def render_points():
                     height="content",
                     placeholder="File name: one piece of evidence",
                 )
-                with st.container(horizontal=True, vertical_alignment="top"):
-                    spoken_text_area(
-                        "Possible reasons it is not the issue",
-                        key=f"not_issue_{index}",
-                        height="content",
-                        placeholder="One reason per line",
-                    )
-                    spoken_text_area(
-                        "Possible reasons it is the issue",
-                        key=f"causes_{index}",
-                        height="content",
-                        placeholder="One reason per line",
-                    )
                 for field, body in (("functioning", functioning), ("failed", failed)):
                     canonical = evidence_to_text(evidence_lines(body or ""))
                     if (body or "").strip() != canonical:
@@ -3495,16 +3638,13 @@ def render_investigation():
         height="content",
         placeholder="Info sent, response types, and errors",
     )
-    show_diagram(
-        "Devices and connections",
-        "connections",
-        "flowchart LR\n  Device --> Server",
-        "Devices and the links between them",
-    )
     case_folder = st.session_state.get("open_case_folder", "")
     if case_folder:
         st.markdown(
-            "<style>.st-key-add_data { background: #e8f1fb; border-radius: 8px; padding: 0.4rem 0.6rem 0.6rem 0.6rem; }</style>",
+            "<style>"
+            ".st-key-add_data, .st-key-evidence_viewer, .st-key-merge_panel "
+            "{ background: #e8f1fb; border-radius: 8px; padding: 0.4rem 0.6rem 0.6rem 0.6rem; }"
+            "</style>",
             unsafe_allow_html=True,
         )
         with st.expander("Add data", key="add_data"):
@@ -3590,10 +3730,32 @@ def render_investigation():
                     ("&nbsp;" * 5).join(html.escape(name) for name in st.session_state.tables),
                     unsafe_allow_html=True,
                 )
+        tables = st.session_state.tables
+        viewer = st.expander("Evidence Table Viewer", key="evidence_viewer", on_change="rerun")
+        if viewer.open:
+            with viewer:
+                if not tables:
+                    st.info("Choose a folder, or paste a path and click Load.")
+                else:
+                    show_evidence_table(tables, list(tables))
+        merge = st.expander("Merge", key="merge_panel", on_change="rerun")
+        if merge.open:
+            with merge:
+                show_merge_tables(tables)
     show_clocks()
-    show_subjects()
     show_gps_map()
-    show_series_chart()
+    series = st.expander("Series", key="series_panel", on_change="rerun")
+    if series.open:
+        with series:
+            show_series_chart()
+    show_subjects()
+    show_diagram(
+        "Devices and connections",
+        "connections",
+        "flowchart LR\n  Device --> Server",
+        "Devices and the links between them",
+        edit=False,
+    )
     render_points()
     ensure_steps_from_points()
     if "pending_steps_text" in st.session_state:
@@ -3675,183 +3837,6 @@ def main():
         show_latest_reply()
 
     render_investigation()
-
-    st.markdown(
-        '<p style="font-size:1.15rem;font-weight:700;margin:1rem 0 0.4rem 0;">Evidence Table Viewer</p>',
-        unsafe_allow_html=True,
-    )
-    tables = st.session_state.tables
-    if not tables:
-        st.info("Choose a folder, or paste a path and click Load.")
-        sync_case_draft(final=True)
-        return
-
-    names = list(tables)
-    catalog = read_catalog()
-    if "pending_view" in st.session_state:
-        st.session_state.view_name = st.session_state.pop("pending_view")
-    if st.session_state.get("view_name") not in names:
-        st.session_state.view_name = names[0]
-    selected = st.selectbox("Table", names, key="view_name", width=240)
-    current = tables[selected]
-    noted_path = st.session_state.table_paths.get(selected) or catalog.get(selected, {}).get("path", "")
-    if noted_path:
-        st.caption(noted_path)
-    description = str(catalog.get(selected, {}).get("description") or "").strip()
-    if description:
-        prose, control = st.columns([3, 1], vertical_alignment="top")
-        with prose.container(key="table_description_text"):
-            st.markdown(description)
-        with control:
-            listen(
-                text=description.replace("`", ""),
-                highlight="table_description_text",
-                key="listen_table_description",
-            )
-    pandas_shape = (len(current), len(current.columns))
-    source = Path(st.session_state.table_paths.get(selected, ""))
-    case_dir = open_case_dir()
-    merged_dir = (case_dir / "merged").resolve() if case_dir is not None else None
-    merged_file = source.is_file() and merged_dir is not None and source.parent.resolve() == merged_dir
-    if source.is_file() and not merged_file:
-        try:
-            stdlib = stdlib_shape(source)
-        except Exception as exc:
-            st.write(f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns")
-            st.error(f"stdlib count failed: {exc}")
-        else:
-            if pandas_shape == stdlib:
-                st.markdown(
-                    f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns :green[match]"
-                )
-            else:
-                st.write(
-                    f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns"
-                )
-                st.write(f"stdlib {stdlib[0]} rows, {stdlib[1]} columns differ")
-    else:
-        st.write(f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns")
-    columns = list(current.columns)
-    st.session_state.setdefault("filter_count", 1)
-    if "pending_filter_rows" in st.session_state:
-        assign_filter_rows(st.session_state.pop("pending_filter_rows"), columns)
-    if st.session_state.get("filter_for_table") != selected:
-        st.session_state.filter_for_table = selected
-        st.session_state.applied_filters = None
-        st.session_state.applied_filter_table = ""
-        for index in range(int(st.session_state.filter_count)):
-            column_key = f"filter_column_{index}"
-            if st.session_state.get(column_key) not in columns and columns:
-                st.session_state[column_key] = columns[0]
-    for index in range(int(st.session_state.filter_count)):
-        filter_row = st.container(horizontal=True, vertical_alignment="bottom")
-        if index:
-            filter_row.segmented_control(
-                "Match",
-                ["and", "or"],
-                default="and",
-                key=f"filter_join_{index}",
-            )
-        filter_row.selectbox("Filter column", columns, key=f"filter_column_{index}")
-        filter_row.text_input("Contains", key=f"filter_text_{index}")
-        if index and filter_row.button("Remove", key=f"remove_filter_{index}"):
-            rows = read_filter_rows()
-            del rows[index]
-            st.session_state.pending_filter_rows = rows
-            st.rerun()
-    applied = st.session_state.get("applied_filters")
-    filter_active = bool(applied) and st.session_state.get("applied_filter_table") == selected
-    filter_actions = st.container(horizontal=True, vertical_alignment="bottom")
-    if filter_actions.button("Add filter"):
-        rows = read_filter_rows()
-        rows.append({"join": "and", "column": columns[0] if columns else "", "text": ""})
-        st.session_state.pending_filter_rows = rows
-        st.rerun()
-    if filter_actions.button(
-        "Apply filter",
-        type="primary" if filter_active else "secondary",
-    ):
-        rows = read_filter_rows()
-        message = filters_ready(rows, columns)
-        if message:
-            st.error(message)
-        else:
-            st.session_state.applied_filters = rows
-            st.session_state.applied_filter_table = selected
-            st.rerun()
-    if filter_actions.button("Clear filter"):
-        st.session_state.applied_filters = None
-        st.session_state.applied_filter_table = ""
-        st.rerun()
-    shown = filtered_frame(current, applied) if filter_active else current
-    entire_col, filtered_col = st.columns(2)
-    if entire_col.button("Add entire table"):
-        remember_case_table(current, selected, filtered=False, note="entire")
-    if filtered_col.button("Add filtered table"):
-        if not filter_active:
-            st.error("Apply the filter first.")
-        else:
-            remember_case_table(shown, selected, filtered=True, note=filter_note(applied))
-    st.caption(f"Showing {len(shown)} of {len(current)} rows")
-    source = subject_source()
-    view = with_clocks(shown, st.session_state.get("file_zone", ""), st.session_state.get("customer_zone", ""))
-    view = with_subjects(view, subject_index(source[1]) if source else {})
-    st.dataframe(view, hide_index=True, alt="Evidence rows")
-    st.download_button(
-        "Download xlsx",
-        data=to_xlsx_bytes(current),
-        file_name=f"{safe_filename(selected)}.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    )
-
-    st.html(
-        """
-        <style>
-        .st-key-open_merge button {
-            background: #e8f1fb;
-            border-color: #90caf9;
-        }
-        </style>
-        """
-    )
-    merge_open = bool(st.session_state.get("show_merge"))
-    if st.button(
-        "Merge",
-        key="open_merge",
-        icon=":material/expand_less:" if merge_open else ":material/expand_more:",
-        icon_position="right",
-    ):
-        st.session_state.show_merge = not merge_open
-        st.rerun()
-    if merge_open:
-        st.subheader("Merge")
-        left_name = st.selectbox("Left table", names, key="left_name")
-        right_name = st.selectbox("Right table", names, key="right_name")
-        common = sorted(set(tables[left_name].columns) & set(tables[right_name].columns))
-        if "match_on" in st.session_state:
-            st.session_state.match_on = [c for c in st.session_state.match_on if c in common]
-        keys = st.multiselect("Match on", common, key="match_on")
-        how = st.selectbox("Join", ["left", "inner", "outer"])
-        result_name = st.text_input("Save as", value="merged")
-        if st.button("Apply Merge", key="run_merge", type="primary"):
-            if not keys:
-                st.error("Pick at least one column to match on.")
-            elif not result_name.strip():
-                st.error("Name the new table.")
-            elif open_case_dir() is None:
-                st.error("Save the case first.")
-            else:
-                merged = merge_tables(tables[left_name], tables[right_name], keys, how)
-                name = result_name.strip()
-                saved = save_merged_table(name, merged)
-                if saved is None:
-                    st.error("Save the case first.")
-                else:
-                    st.session_state.tables[name] = merged
-                    st.session_state.table_paths[name] = str(saved.resolve())
-                    st.session_state.pending_view = name
-                    st.rerun()
-
     sync_case_draft(final=True)
 
 

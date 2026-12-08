@@ -4558,3 +4558,263 @@ make a commit message
 Fill an empty Steps list from each point's To confirm line, and stop showing the Conclusions section that only restated the form.
 
 That covers the `app.py` changes. The case files are ignored, so the Zenduit Steps text is not in this commit. Leave out `chats/cursor-chats.md` and the `__pycache__` file.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:42 AM (UTC-3)*
+
+@c:\Users\surf\.cursor\projects\c-Users-surf-Documents-projects-ai-telematics\terminals\2.txt:256-260 is there someting wrong
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:43 AM (UTC-3)*
+
+The commit did not happen. PowerShell treated the apostrophe in `point's` as the end of the message, so Git received the rest of the sentence as file names. That is the `pathspec 'form.'` error.
+
+The `>>` prompt means the shell is still waiting for a closing quote. Press Ctrl+C, then run this:
+
+```powershell
+git commit -m "Fill an empty Steps list from each point's To confirm line, and stop showing the Conclusions section that only restated the form."
+```
+
+Double quotes keep the apostrophe inside the message. `git add .` already staged the files, so you only need the commit.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:46 AM (UTC-3)*
+
+lets talk about the Possible reasons it is / not the issue.  Not sure if this really helps me resolve the problem at this point in the app.
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:47 AM (UTC-3)*
+
+At this point in the case, those two fields do not help you resolve the problem. The evidence already recorded what happened, and nothing in the app reads the reason lines. They are saved on the point and shown next to the evidence. Status, the functioning evidence, the hops, and the peer checkbox decide a theory. Steps is filled from To confirm. The reason text is not used.
+
+On this case, “Possible reasons it is the issue” repeats the failed evidence in shorter words. GPS fix says an invalid fix kept the last coordinate, a line has speed and no coordinates, and speed was reported while the coordinate stayed still. Those are the same three GPS lines already listed under evidence. Cellular session and Live map do the same thing. Webhook’s reasons are the HTTP 500 that recovered and the HTTP 200 that left NS-214 on the ticket, which are already in the evidence and the peer note.
+
+“Possible reasons it is not the issue” is the one place a decision is written in a sentence the evidence does not already make. Uplink says the positions are already on the platform. Ingest says the latency alert lasts 11 minutes, names no account, and has no partition mapping. Webhook says NS-227 was correct the next morning and NS-214’s portal was still old after HTTP 200. That last pair is a real judgment. It is also already sitting in the peer note and in To confirm: check the portal position for NS-214 after a delivery that returned HTTP 200.
+
+So the fields are a second copy of a decision you have already made in the evidence, the peer, and To confirm. They do not add a next action.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:50 AM (UTC-3)*
+
+sounds like we should get rid of them. What do you think
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:50 AM (UTC-3)*
+
+Yes. Remove them from the point cards. They repeat the evidence, the peer note, and To confirm, and the theory rule never reads them. Status, the functioning evidence, the hops, the peer checkbox, and To confirm are what move the case.
+
+The sentences already saved under Causes and Not the issue in the Zenduit case can stay in the file or come out with the fields. Either way the rule and the Steps list stay the same.
+
+Switch to Agent mode if you want those two boxes taken off the screen.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:50 AM (UTC-3)*
+
+remove
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:51 AM (UTC-3)*
+
+The two reason boxes are off the point cards. Evidence, the peer, status, To confirm, and Steps are still there.
+
+The sentences already saved in the Zenduit case under Causes and Not the issue stay in the file. The theory rule does not use them.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:55 AM (UTC-3)*
+
+For viewing the app. I think The GPS tracking and Series can go above Devices and Connections.  It is better to view Devices and Connections next to Points of Failure.   Devices and Connections should come after Subjects and before Points of failure. Because they are similar related..  Is there any issue in changing this order?
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:55 AM (UTC-3)*
+
+There is no problem with that order. The map, the series chart, Subjects, and Devices and connections each read data that is already loaded when the case opens. None of them needs another block to be drawn first. The theory rule, Steps, and the saved case file stay the same. Only the screen moves.
+
+The order that matches what you described is:
+
+1. Requirements, customer issue, previous fixes, and webhook summary stay at the top.
+2. GPS tracking, then Series.
+3. Subjects.
+4. Devices and connections.
+5. Points of failure, directly under Devices and connections.
+6. Steps stays at the end.
+
+Add data and the clocks can stay where they are, above the map. The series chart uses the file time zone already stored on the case, so it does not have to sit under the clock fields.
+
+In `case.md`, Devices and connections stays where it is written today, after the webhook summary. Saving the case will not rearrange the file.
+
+### You
+
+*Tuesday, Dec 8, 2026, 10:57 AM (UTC-3)*
+
+update
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 10:58 AM (UTC-3)*
+
+The screen now runs in this order:
+
+1. Requirements, the customer issue, previous fixes, and the webhook summary
+2. Add data, then the clocks and normalization
+3. GPS tracking, then Series
+4. Subjects
+5. Devices and connections, directly above Points of failure
+6. Steps
+
+The saved case file is unchanged. Devices and connections is still written after the webhook summary.
+
+### You
+
+*Tuesday, Dec 8, 2026, 11:00 AM (UTC-3)*
+
+Devices and Connections the diagram is great, but the field that shows "flowchart LR
+  Truck1842["Truck 1842\nDEV-4418"] -->|"wireless"| Server["Server\ningest"]
+  Truck1841["Truck 1841\nDEV-4417"] -->|"wireless"| Server
+  Server -->|"webhook"| TMS["Customer TMS"]
+  Spare["DEV-4419\non the shelf"]
+  linkStyle 0 stroke:#ef6c00,stroke-width:2px
+  linkStyle 1 stroke:#ef6c00,stroke-width:2px" i unnecessary
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 11:01 AM (UTC-3)*
+
+The picture does not need that box. `show_diagram` draws the chart from the saved Mermaid text, then shows that same text in the field labeled Devices and connections. The text is already stored on the case, so the chart can stay and the box can go.
+
+Hiding it means you would no longer edit the diagram from the screen. The picture would still update when the case is opened, because the source stays in `case.md`.
+
+The same box is used for each point's Sequence of events. Hiding it only on Devices and connections leaves those sequence fields as they are.
+
+Switch to Agent mode if you want that Devices and connections box removed.
+
+### You
+
+*Tuesday, Dec 8, 2026, 11:02 AM (UTC-3)*
+
+remove box
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 11:03 AM (UTC-3)*
+
+The Devices and connections source box is gone. The diagram is still drawn from the text saved on the case. Each point's Sequence of events box is unchanged.
+
+### You
+
+*Tuesday, Dec 8, 2026, 11:05 AM (UTC-3)*
+
+Lets make the series charts hidden unless we press a drop down to reveal them, just like Add Data
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 11:06 AM (UTC-3)*
+
+The Series chart can sit in a closed expander the same way Add data does. `show_series_chart` draws it in the open today. Wrapping that call in `st.expander("Series")` keeps the chart off the page until you open it. The GPS map stays where it is.
+
+I’m in Ask mode, so I can’t change the app. Switch to Agent mode and I’ll hide it.
+
+### You
+
+*Tuesday, Dec 8, 2026, 11:06 AM (UTC-3)*
+
+change
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 11:08 AM (UTC-3)*
+
+The Series chart now sits in a closed expander, the same way Add data does. GPS tracking stays visible above it.
+
+Opening Series shows the table and value selectors. The chart itself is drawn only while the expander is open.
+
+### You
+
+*Tuesday, Dec 8, 2026, 11:11 AM (UTC-3)*
+
+Lets also make the Evidence Table Viewer section expandable.
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 11:11 AM (UTC-3)*
+
+The Evidence Table Viewer can close the same way Series does. Switch to Agent mode and I will make the edit.
+
+The heading is the custom paragraph just after the investigation screen in `app.py`. It would become an expander labeled **Evidence Table Viewer**, closed until you open it. The table picker, filters, row count, dataframe, and download would draw only while it is open.
+
+Merge stays underneath, on its own toggle. The case draft still syncs whether the viewer is open or closed.
+
+### You
+
+*Tuesday, Dec 8, 2026, 11:12 AM (UTC-3)*
+
+change
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 11:14 AM (UTC-3)*
+
+The Evidence Table Viewer now starts closed. Opening it shows the table, filters, and download. Merge stays below it, on its own toggle.
+
+### You
+
+*Tuesday, Dec 8, 2026, 11:17 AM (UTC-3)*
+
+Now we can place Evidence Table Viewer and Merge expanders under the Add Data expander.  Make both expanders the same color and size of Add Data
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 11:17 AM (UTC-3)*
+
+Add data, Evidence Table Viewer, and Merge can sit together as three matching expanders, right after the webhook summary and before the clocks.
+
+Add data is the blue box (`#e8f1fb`, 8px corners, the same padding). Evidence Table Viewer and Merge would use that same style. Merge is a toggle button today, so it would become an expander with that label. Its join controls would show only while it is open. The table, filters, and download stay inside Evidence Table Viewer, and they still draw only when that expander is open.
+
+Both move up into the case screen, so they appear with Add data when a case is open. The draft sync at the bottom of the page stays where it is.
+
+Switch to Agent mode and I will make the edit.
+
+### You
+
+*Tuesday, Dec 8, 2026, 11:18 AM (UTC-3)*
+
+update
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 11:20 AM (UTC-3)*
+
+Add data, Evidence Table Viewer, and Merge now sit together under the webhook summary, before the clocks. All three use the same blue box, corner radius, and padding.
+
+Evidence Table Viewer still shows the table, filters, and download only while it is open. Merge is an expander now, and its join controls show only while it is open.
+
+### You
+
+*Tuesday, Dec 8, 2026, 11:22 AM (UTC-3)*
+
+make a commit message
+
+### Assistant
+
+*Tuesday, Dec 8, 2026, 11:23 AM (UTC-3)*
+
+```
+Group the evidence tools with Add data, keep Series and those tools closed until opened, and show the device diagram beside the points without its source box or the reason fields.
+```
+
+On PowerShell, pass it in double quotes:
+
+```
+git commit -m "Group the evidence tools with Add data, keep Series and those tools closed until opened, and show the device diagram beside the points without its source box or the reason fields."
+```
+
+Commit `app.py` only. `chats/cursor-chats.md` and `__pycache__/app.cpython-314.pyc` are also modified.
