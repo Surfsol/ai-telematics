@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "py -3 .cursor/hooks/record_chat.py"
+      }
+    ],
+    "afterAgentResponse": [
+      {
+        "command": "py -3 .cursor/hooks/record_chat.py"
+      }
+    ]
+  }
+}

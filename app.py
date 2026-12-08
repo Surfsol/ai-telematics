@@ -703,6 +703,17 @@ def spoken_text_area(label: str, *, key: str, **kwargs):
     return text
 
 
+@st.fragment(run_every=2)
+def show_latest_reply():
+    path = CASES_DIR / "chat-responses.md"
+    mtime = path.stat().st_mtime if path.is_file() else None
+    if st.session_state.get("chat_response_mtime") != mtime:
+        st.session_state.chat_response = path.read_text(encoding="utf-8") if path.is_file() else ""
+        st.session_state.chat_response_mtime = mtime
+    st.text_area("Assistant response", key="chat_response", height=160)
+    listen(target="chat_response", key="listen_chat_response")
+
+
 def load_csv(path: Path) -> pd.DataFrame:
     # An unquoted comma in a field makes pandas treat the first column as the index.
     with path.open(newline="", encoding="utf-8") as handle:
@@ -3277,6 +3288,7 @@ def main():
             st.caption("Errors")
             for message in st.session_state.errors:
                 st.error(message)
+        show_latest_reply()
 
     render_investigation()
 
