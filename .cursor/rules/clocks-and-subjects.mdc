@@ -1,0 +1,21 @@
+---
+description: Keep evidence times in the customer zone and one subject per linked id
+globs: cases/**/case.md
+alwaysApply: false
+---
+
+# Clocks and subjects
+
+When writing evidence times or Normalization:
+
+- Evidence times use the customer zone.
+- A value that already names a zone, such as EST, is left in that zone. It is not parsed again as the file zone.
+- Normalization states which column names are the same subject, and what the packet does not contain.
+- Two ids that Normalization says are the same subject are one subject.
+
+```text
+Good: Inventory last_heartbeat is already Eastern. 2026-12-07 06:08 EST stays 06:08 Eastern.
+Good: vehicle_id NS-214 and DEVICE NS-214 are the same subject.
+Bad: Read 2026-12-07 06:08 EST as 06:08 UTC, then convert it to Eastern.
+Bad: Treat vehicle_id and DEVICE as two vehicles.
+```

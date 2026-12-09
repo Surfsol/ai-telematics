@@ -1,0 +1,19 @@
+---
+description: Fill an empty Steps list from To confirm lines only
+globs: cases/**/case.md
+alwaysApply: false
+---
+
+# Steps
+
+When writing Steps:
+
+- When Steps is empty, copy each point's non-empty To confirm line and nothing else. A point with no To confirm is left out.
+- Leave a saved Steps list as written.
+- A new step names the file or screenshot still to compare, the same way To confirm does.
+
+```text
+Good: GPS fix: Compare the next valid fix for NS-214 and NS-227 with the coordinate the live map is still showing.
+Bad: Add a step for Uplink when its To confirm line is empty.
+Bad: Replace a saved Steps list with a new one.
+```

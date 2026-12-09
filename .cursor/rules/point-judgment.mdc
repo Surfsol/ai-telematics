@@ -1,0 +1,25 @@
+---
+description: Judge a point from evidence, hops, and the peer checkbox
+globs: cases/**/case.md
+alwaysApply: false
+---
+
+# Point judgment
+
+When writing a point of failure:
+
+- A definition is one sentence of what the point is. The finding stays in the evidence lines.
+- Hops are one existing point name per line. A hop is an earlier point on this path. A peer is a different subject, so a peer name is never a hop.
+- Status comes from evidence lines. Functioning with no evidence line stays Unknown. A name in the customer issue does not set Failed or Changed.
+- A Changed or Failed point is a theory only when every hop is a Functioning point and "Same failure on a peer that is fine" is unchecked. That checkbox still needs the two observations required by the evidence rule.
+- A sequence diagram uses only events already written as evidence, in time order.
+- Do not add a conclusions section. Do not write "Possible reasons" as part of the judgment.
+
+```text
+Good definition: A fix is a device position the receiver marks valid.
+Good hop: GPS fix
+Good status: GPS fix is Changed because 05_gps_telemetry.log shows sats=0 and a repeated coordinate.
+Bad hop: NS-214
+Bad status: GPS fix is Failed because NS-214 is named on the ticket.
+Bad theory: Webhook is the cause because NS-214 is on the ticket.
+```

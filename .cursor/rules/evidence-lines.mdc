@@ -1,0 +1,23 @@
+---
+description: Write case evidence as one file observation per line
+globs: cases/**/case.md
+alwaysApply: false
+---
+
+# Evidence lines
+
+When writing Evidence it is functioning, Evidence it failed, Peer that is fine, or To confirm:
+
+- One observation per line: `filename: subject, the value that file records`.
+- Add the customer-zone time only when that observation is a timed event. A rule with no time, such as a webhook rule, stays without one.
+- Stop at the recorded value. The cause, the peer judgment, and the complaint each stay in their own field.
+- A vehicle named in the customer issue is the list to investigate. That name is not a measured failure and it is not proof a peer is fine.
+- Peer that is fine names the other subject and two observations: the line that shows it is fine at this point, and the line that shows the same measured failure. Check "Same failure on a peer that is fine" only when both lines exist.
+- To confirm names the file or screenshot still to compare.
+
+```text
+Good: 05_gps_telemetry.log: NS-214 at 05:15 and 05:16 Eastern has sats=0 and repeats 26.1225, -80.1372.
+Good: 07_webhook_deliveries.csv: NS-214 at 10:42 Eastern returns HTTP 200 for position.updated.
+Good: 07b_webhook_config.json: HTTP 202 is treated as a successful delivery.
+Bad: NS-214 is on the ticket and its webhook attempts return HTTP 200.
+```

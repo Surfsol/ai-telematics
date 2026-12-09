@@ -178,8 +178,9 @@ export default function (component) {
     const customerZone = widgetText("customer_zone")
     const normalization = widgetText("normalization")
     const prior = widgetText("previous_fixes")
+    const webhook = widgetText("webhook_summary")
     const points = readPoints()
-    if (!name && !issue && requirements === null && connections === null && fileZone === null && customerZone === null && normalization === null && prior === null && !points) return
+    if (!name && !issue && requirements === null && connections === null && fileZone === null && customerZone === null && normalization === null && prior === null && webhook === null && !points) return
     const folder = window.__caseDraftFolder || ""
     const store = readStore()
     const previous = store.cases[folder] || {}
@@ -194,6 +195,7 @@ export default function (component) {
       customer_zone: customerZone === null ? (previous.customer_zone || "") : customerZone,
       normalization: normalization === null ? (previous.normalization || "") : normalization,
       prior: prior === null ? (previous.prior || "") : prior,
+      webhook: webhook === null ? (previous.webhook || "") : webhook,
       steps: readSteps() || previous.steps || [],
       points: points ? points.map((point, index) => mergePoint(point, storedPoints[index] || {})) : storedPoints,
       theories: previous.theories || [],
@@ -212,7 +214,7 @@ export default function (component) {
   }
 
   window.__caseDraftSend = setTriggerValue
-    if (window.__caseDraftListenerVersion !== 19) {
+    if (window.__caseDraftListenerVersion !== 20) {
     if (window.__caseDraftOnEdit) {
       document.removeEventListener("input", window.__caseDraftOnEdit, true)
       document.removeEventListener("change", window.__caseDraftOnEdit, true)
@@ -221,12 +223,13 @@ export default function (component) {
     if (window.__caseDraftOnSave) {
       document.removeEventListener("click", window.__caseDraftOnSave, true)
     }
-    window.__caseDraftListenerVersion = 19
+    window.__caseDraftListenerVersion = 20
     window.__caseDraftOnEdit = (event) => {
       const key = fieldKey(event.target)
       if (
         key === "case_name" || key === "customer_issue" || key === "requirements" || key === "connections" || key === "steps_text"
         || key === "file_zone" || key === "customer_zone" || key === "normalization" || key === "previous_fixes"
+        || key === "webhook_summary"
         || /^(point_name|hops|definition|functioning|failed|not_issue|peer|peer_same|status|sequence|causes|fix)_\d+$/.test(key)
       ) {
         writeFromDom()
@@ -1163,6 +1166,326 @@ def column_named(frame: pd.DataFrame, names: tuple[str, ...]) -> str | None:
     return None
 
 
+_COUNT_WORDS = {
+    1: "one",
+    2: "two",
+    3: "three",
+    4: "four",
+    5: "five",
+    6: "six",
+    7: "seven",
+    8: "eight",
+    9: "nine",
+    10: "ten",
+}
+
+
+def _plain(value) -> str:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    text = str(value).strip()
+    if text.lower() == "nan":
+        return ""
+    if text.endswith(".0") and text[:-2].isdigit():
+        return text[:-2]
+    return text
+
+
+def _as_list(value) -> list:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return []
+    if isinstance(value, dict):
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    if hasattr(value, "tolist") and not isinstance(value, (str, bytes)):
+        return _as_list(value.tolist())
+    return [value]
+
+
+def _text_list(value) -> list[str]:
+    items = []
+    for item in _as_list(value):
+        text = _plain(item)
+        if text and text not in items:
+            items.append(text)
+    return items
+
+
+def _join_and(items: list[str]) -> str:
+    if not items:
+        return ""
+    if len(items) == 1:
+        return items[0]
+    if len(items) == 2:
+        return f"{items[0]} and {items[1]}"
+    return ", ".join(items[:-1]) + ", and " + items[-1]
+
+
+def _status_label(value) -> str:
+    text = _plain(value)
+    if text.isdigit() and 100 <= int(text) <= 599:
+        return f"HTTP {text}"
+    return text
+
+
+def _first_column_value(frame: pd.DataFrame, names: tuple[str, ...]):
+    column = column_named(frame, names)
+    if column is None or frame.empty:
+        return None
+    return frame.iloc[0][column]
+
+
+def _unique_column(frame: pd.DataFrame, names: tuple[str, ...]) -> list[str]:
+    column = column_named(frame, names)
+    if column is None:
+        return []
+    found = []
+    for value in frame[column].tolist():
+        text = _plain(value)
+        if text and text not in found:
+            found.append(text)
+    return found
+
+
+def _webhook_frames(tables: dict) -> list[pd.DataFrame]:
+    frames = []
+    for name, frame in tables.items():
+        if "webhook" not in str(name).lower() or not isinstance(frame, pd.DataFrame) or frame.empty:
+            continue
+        frames.append(frame)
+    return frames
+
+
+def _is_webhook_config(frame: pd.DataFrame) -> bool:
+    return column_named(frame, ("endpoint", "event_types", "monitoring_notes", "sample_error_response", "authentication")) is not None and (
+        len(frame) == 1 or column_named(frame, ("http_status", "status")) is None
+    )
+
+
+def _is_webhook_delivery(frame: pd.DataFrame) -> bool:
+    if column_named(frame, ("http_status", "status")) is None:
+        return False
+    if len(frame) == 1 and _is_webhook_config(frame):
+        return False
+    return True
+
+
+def _status_detail(frame: pd.DataFrame, error_col: str | None, subject_col: str | None) -> str:
+    subjects = []
+    if subject_col is not None:
+        for value in frame[subject_col].tolist():
+            text = _plain(value)
+            if text and text not in subjects:
+                subjects.append(text)
+    errors = []
+    if error_col is not None:
+        errors = [_plain(value) for value in frame[error_col].tolist() if _plain(value)]
+    count = len(frame)
+    if subjects and len(subjects) <= 2 and not errors:
+        return _join_and(subjects)
+    if count == 2:
+        return "two"
+    word = _COUNT_WORDS.get(count, str(count))
+    noun = "delivery" if count == 1 else "deliveries"
+    return f"{word} {noun}"
+
+
+def _attempt_phrase(attempts: list[str]) -> str:
+    if not attempts:
+        return ""
+    if len(attempts) == 1:
+        return f"attempt {attempts[0]}"
+    return "attempts " + _join_and(attempts)
+
+
+def _error_sentences(frame: pd.DataFrame) -> list[str]:
+    error_col = column_named(frame, ("response_error", "body", "error", "message"))
+    if error_col is None:
+        return []
+    status_col = column_named(frame, ("http_status", "status"))
+    subject_col = column_named(frame, ("vehicle_id", "unit_id", "device_id"))
+    attempt_col = column_named(frame, ("attempt",))
+    groups: dict[tuple[str, str, str], list[str]] = {}
+    order: list[tuple[str, str, str]] = []
+    failed_subjects: set[str] = set()
+    success_after: dict[str, list[tuple[str, str]]] = {}
+    for _, row in frame.iterrows():
+        error = _plain(row[error_col])
+        status = _status_label(row[status_col]) if status_col else ""
+        subject = _plain(row[subject_col]) if subject_col else ""
+        attempt = _plain(row[attempt_col]) if attempt_col else ""
+        if error:
+            key = (subject, status, error)
+            if key not in groups:
+                groups[key] = []
+                order.append(key)
+            if attempt and attempt not in groups[key]:
+                groups[key].append(attempt)
+            failed_subjects.add(subject)
+        elif subject in failed_subjects and status:
+            success_after.setdefault(subject, []).append((attempt, status))
+    if attempt_col is None:
+        merged: dict[tuple[str, str], list[str]] = {}
+        merged_order: list[tuple[str, str]] = []
+        for subject, status, error in order:
+            key = (status, error)
+            if key not in merged:
+                merged[key] = []
+                merged_order.append(key)
+            if subject and subject not in merged[key]:
+                merged[key].append(subject)
+        sentences = []
+        for status, error in merged_order:
+            subjects = merged[(status, error)]
+            who = _join_and(subjects) if subjects else "A delivery"
+            verb = "returns" if len(subjects) == 1 else "return"
+            sentences.append(f"{who} {verb} {status} {error}.".replace("  ", " "))
+        return sentences
+    sentences = []
+    reported_success: set[str] = set()
+    for subject, status, error in order:
+        attempts = groups[(subject, status, error)]
+        who = subject or "A delivery"
+        if attempts:
+            phrase = _attempt_phrase(attempts)
+            verb = "returns" if len(attempts) == 1 else "return"
+            sentences.append(f"{who} {phrase} {verb} {status} {error}.")
+        else:
+            sentences.append(f"{who} returns {status} {error}.")
+        if subject in reported_success:
+            continue
+        reported_success.add(subject)
+        by_status: dict[str, list[str]] = {}
+        status_order: list[str] = []
+        for attempt, ok_status in success_after.get(subject, []):
+            if ok_status not in by_status:
+                by_status[ok_status] = []
+                status_order.append(ok_status)
+            if attempt and attempt not in by_status[ok_status]:
+                by_status[ok_status].append(attempt)
+        for ok_status in status_order:
+            ok_attempts = by_status[ok_status]
+            if ok_attempts:
+                phrase = _attempt_phrase(ok_attempts)
+                verb = "returns" if len(ok_attempts) == 1 else "return"
+                sentences.append(f"{phrase[:1].upper()}{phrase[1:]} {verb} {ok_status}.")
+            else:
+                sentences.append(f"A later delivery returns {ok_status}.")
+    return sentences
+
+
+def _sample_error_sentence(value) -> str:
+    if not isinstance(value, dict):
+        return ""
+    error = _plain(value.get("error"))
+    message = _plain(value.get("message"))
+    vehicle = _plain(value.get("vehicle_id") or value.get("unit_id") or "")
+    bits = []
+    if error:
+        bits.append(error)
+    if message:
+        bits.append(f'"{message}"')
+    if vehicle:
+        bits.append(f"vehicle {vehicle}")
+    if not bits:
+        return ""
+    return "The sample error is " + ", ".join(bits) + "."
+
+
+def webhook_summary(tables: dict) -> str:
+    """Info sent, response types, and errors from webhook tables."""
+    frames = _webhook_frames(tables or {})
+    configs = [frame for frame in frames if _is_webhook_config(frame)]
+    deliveries = [frame for frame in frames if _is_webhook_delivery(frame)]
+    if not configs and not deliveries:
+        return ""
+    delivery = pd.concat(deliveries, ignore_index=True) if deliveries else pd.DataFrame()
+    info = []
+    endpoint = ""
+    auth = ""
+    retries = ""
+    subscribed: list[str] = []
+    notes: list[str] = []
+    sample = ""
+    for frame in configs:
+        endpoint = endpoint or _plain(_first_column_value(frame, ("endpoint", "target")))
+        auth = auth or _plain(_first_column_value(frame, ("authentication",)))
+        retries = retries or _plain(_first_column_value(frame, ("retry_policy_attempts",)))
+        for item in _text_list(_first_column_value(frame, ("event_types",))):
+            if item not in subscribed:
+                subscribed.append(item)
+        for item in _text_list(_first_column_value(frame, ("monitoring_notes",))):
+            sentence = item if item.endswith(".") else item + "."
+            if sentence not in notes:
+                notes.append(sentence)
+        if not sample:
+            sample = _sample_error_sentence(_first_column_value(frame, ("sample_error_response",)))
+    if not endpoint and not delivery.empty:
+        targets = _unique_column(delivery, ("endpoint", "target"))
+        if len(targets) == 1:
+            endpoint = targets[0]
+    opening = []
+    if endpoint:
+        opening.append(f"Endpoint {endpoint}")
+    if auth:
+        opening.append(auth)
+    if retries:
+        opening.append(f"{retries} attempts")
+    if opening:
+        info.append(", ".join(opening) + ".")
+    if subscribed:
+        info.append(f"Subscribed events are {_join_and(subscribed)}.")
+    if not delivery.empty:
+        sent = _unique_column(delivery, ("event_type", "event"))
+        subjects = _unique_column(delivery, ("vehicle_id", "unit_id", "device_id"))
+        if sent and subjects:
+            info.append(f"This extract sends {_join_and(sent)} for {_join_and(subjects)}.")
+        elif sent:
+            info.append(f"This extract sends {_join_and(sent)}.")
+        elif subjects:
+            info.append(f"This extract sends deliveries for {_join_and(subjects)}.")
+    response = []
+    if not delivery.empty:
+        status_col = column_named(delivery, ("http_status", "status"))
+        error_col = column_named(delivery, ("response_error", "body", "error", "message"))
+        subject_col = column_named(delivery, ("vehicle_id", "unit_id", "device_id"))
+        if status_col is not None:
+            labels = []
+            for status in _unique_column(delivery, ("http_status", "status")):
+                rows = delivery[delivery[status_col].map(_plain) == status]
+                detail = _status_detail(rows, error_col, subject_col)
+                labels.append(f"{_status_label(status)} ({detail})")
+            if labels:
+                response.append(", ".join(labels) + ".")
+    response.extend(notes)
+    errors = _error_sentences(delivery) if not delivery.empty else []
+    if sample:
+        errors.append(sample)
+    if not errors:
+        errors.append("None in this extract.")
+    blocks = []
+    if info:
+        blocks.append("Info sent. " + " ".join(info))
+    if response:
+        blocks.append("Response types. " + " ".join(response))
+    blocks.append("Errors. " + " ".join(errors))
+    return "\n\n".join(blocks)
+
+
+def ensure_webhook_summary():
+    if str(st.session_state.get("webhook_summary") or "").strip():
+        return
+    text = webhook_summary(st.session_state.get("tables") or {})
+    if text.strip():
+        st.session_state.webhook_summary = text
+
+
 def location_table_names() -> list[str]:
     names = []
     for name, frame in (st.session_state.get("tables") or {}).items():
@@ -1346,8 +1669,12 @@ def show_gps_map():
     st.pydeck_chart(deck, alt="Vehicle tracks")
 
 
-def show_diagram(label: str, key: str, placeholder: str, alt: str):
-    text = st.text_area(label, key=key, height="content", placeholder=placeholder, persist_state="session")
+def show_diagram(label: str, key: str, placeholder: str, alt: str, *, edit: bool = True):
+    if edit:
+        text = st.text_area(label, key=key, height="content", placeholder=placeholder, persist_state="session")
+    else:
+        st.markdown(f"**{label}**")
+        text = st.session_state.get(key, "")
     body = diagram_source(text or "")
     if body:
         st.mermaid_chart(body, alt=alt)
@@ -1822,6 +2149,158 @@ def numeric_series_columns(frame: pd.DataFrame) -> list:
     return found
 
 
+def show_evidence_table(tables, names):
+    catalog = read_catalog()
+    if "pending_view" in st.session_state:
+        st.session_state.view_name = st.session_state.pop("pending_view")
+    if st.session_state.get("view_name") not in names:
+        st.session_state.view_name = names[0]
+    selected = st.selectbox("Table", names, key="view_name", width=240)
+    current = tables[selected]
+    noted_path = st.session_state.table_paths.get(selected) or catalog.get(selected, {}).get("path", "")
+    if noted_path:
+        st.caption(noted_path)
+    description = str(catalog.get(selected, {}).get("description") or "").strip()
+    if description:
+        prose, control = st.columns([3, 1], vertical_alignment="top")
+        with prose.container(key="table_description_text"):
+            st.markdown(description)
+        with control:
+            listen(
+                text=description.replace("`", ""),
+                highlight="table_description_text",
+                key="listen_table_description",
+            )
+    pandas_shape = (len(current), len(current.columns))
+    source = Path(st.session_state.table_paths.get(selected, ""))
+    case_dir = open_case_dir()
+    merged_dir = (case_dir / "merged").resolve() if case_dir is not None else None
+    merged_file = source.is_file() and merged_dir is not None and source.parent.resolve() == merged_dir
+    if source.is_file() and not merged_file:
+        try:
+            stdlib = stdlib_shape(source)
+        except Exception as exc:
+            st.write(f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns")
+            st.error(f"stdlib count failed: {exc}")
+        else:
+            if pandas_shape == stdlib:
+                st.markdown(
+                    f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns :green[match]"
+                )
+            else:
+                st.write(
+                    f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns"
+                )
+                st.write(f"stdlib {stdlib[0]} rows, {stdlib[1]} columns differ")
+    else:
+        st.write(f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns")
+    columns = list(current.columns)
+    st.session_state.setdefault("filter_count", 1)
+    if "pending_filter_rows" in st.session_state:
+        assign_filter_rows(st.session_state.pop("pending_filter_rows"), columns)
+    if st.session_state.get("filter_for_table") != selected:
+        st.session_state.filter_for_table = selected
+        st.session_state.applied_filters = None
+        st.session_state.applied_filter_table = ""
+        for index in range(int(st.session_state.filter_count)):
+            column_key = f"filter_column_{index}"
+            if st.session_state.get(column_key) not in columns and columns:
+                st.session_state[column_key] = columns[0]
+    for index in range(int(st.session_state.filter_count)):
+        filter_row = st.container(horizontal=True, vertical_alignment="bottom")
+        if index:
+            filter_row.segmented_control(
+                "Match",
+                ["and", "or"],
+                default="and",
+                key=f"filter_join_{index}",
+            )
+        filter_row.selectbox("Filter column", columns, key=f"filter_column_{index}")
+        filter_row.text_input("Contains", key=f"filter_text_{index}")
+        if index and filter_row.button("Remove", key=f"remove_filter_{index}"):
+            rows = read_filter_rows()
+            del rows[index]
+            st.session_state.pending_filter_rows = rows
+            st.rerun()
+    applied = st.session_state.get("applied_filters")
+    filter_active = bool(applied) and st.session_state.get("applied_filter_table") == selected
+    filter_actions = st.container(horizontal=True, vertical_alignment="bottom")
+    if filter_actions.button("Add filter"):
+        rows = read_filter_rows()
+        rows.append({"join": "and", "column": columns[0] if columns else "", "text": ""})
+        st.session_state.pending_filter_rows = rows
+        st.rerun()
+    if filter_actions.button(
+        "Apply filter",
+        type="primary" if filter_active else "secondary",
+    ):
+        rows = read_filter_rows()
+        message = filters_ready(rows, columns)
+        if message:
+            st.error(message)
+        else:
+            st.session_state.applied_filters = rows
+            st.session_state.applied_filter_table = selected
+            st.rerun()
+    if filter_actions.button("Clear filter"):
+        st.session_state.applied_filters = None
+        st.session_state.applied_filter_table = ""
+        st.rerun()
+    shown = filtered_frame(current, applied) if filter_active else current
+    entire_col, filtered_col = st.columns(2)
+    if entire_col.button("Add entire table"):
+        remember_case_table(current, selected, filtered=False, note="entire")
+    if filtered_col.button("Add filtered table"):
+        if not filter_active:
+            st.error("Apply the filter first.")
+        else:
+            remember_case_table(shown, selected, filtered=True, note=filter_note(applied))
+    st.caption(f"Showing {len(shown)} of {len(current)} rows")
+    source = subject_source()
+    view = with_clocks(shown, st.session_state.get("file_zone", ""), st.session_state.get("customer_zone", ""))
+    view = with_subjects(view, subject_index(source[1]) if source else {})
+    st.dataframe(view, hide_index=True, alt="Evidence rows")
+    st.download_button(
+        "Download xlsx",
+        data=to_xlsx_bytes(current),
+        file_name=f"{safe_filename(selected)}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+def show_merge_tables(tables):
+    if not tables:
+        st.info("Choose a folder, or paste a path and click Load.")
+        return
+    names = list(tables)
+    left_name = st.selectbox("Left table", names, key="left_name")
+    right_name = st.selectbox("Right table", names, key="right_name")
+    common = sorted(set(tables[left_name].columns) & set(tables[right_name].columns))
+    if "match_on" in st.session_state:
+        st.session_state.match_on = [c for c in st.session_state.match_on if c in common]
+    keys = st.multiselect("Match on", common, key="match_on")
+    how = st.selectbox("Join", ["left", "inner", "outer"])
+    result_name = st.text_input("Save as", value="merged")
+    if st.button("Apply Merge", key="run_merge", type="primary"):
+        if not keys:
+            st.error("Pick at least one column to match on.")
+        elif not result_name.strip():
+            st.error("Name the new table.")
+        elif open_case_dir() is None:
+            st.error("Save the case first.")
+        else:
+            merged = merge_tables(tables[left_name], tables[right_name], keys, how)
+            name = result_name.strip()
+            saved = save_merged_table(name, merged)
+            if saved is None:
+                st.error("Save the case first.")
+            else:
+                st.session_state.tables[name] = merged
+                st.session_state.table_paths[name] = str(saved.resolve())
+                st.session_state.pending_view = name
+                st.rerun()
+
+
 def show_subjects():
     source = subject_source()
     if source is None:
@@ -1838,8 +2317,8 @@ def show_series_chart():
     tables = st.session_state.get("tables") or {}
     options = [name for name, frame in tables.items() if time_columns(frame) and numeric_series_columns(frame)]
     if not options:
+        st.caption("No series to chart.")
         return
-    st.markdown("**Series**")
     if st.session_state.get("series_table") not in options:
         st.session_state.series_table = options[0]
     selected = st.selectbox("Series table", options, key="series_table")
@@ -1910,6 +2389,10 @@ def render_case_md(case: dict) -> str:
         "",
         case.get("prior", "").strip(),
         "",
+        "## Webhook summary",
+        "",
+        case.get("webhook", "").strip(),
+        "",
     ]
     mermaid_section(lines, "Devices and connections", case.get("connections", ""))
     lines.extend(["## Normalization", "", case.get("normalization", "").strip(), "", "## Steps", ""])
@@ -1978,6 +2461,7 @@ def parse_case_md(text: str) -> dict:
     normalization = ""
     issue = ""
     prior = ""
+    webhook = ""
     connections = ""
     sequence = ""
     steps = []
@@ -2015,7 +2499,7 @@ def parse_case_md(text: str) -> dict:
         current = None
 
     def close_section():
-        nonlocal requirements, normalization, issue, prior, connections, sequence, current
+        nonlocal requirements, normalization, issue, prior, webhook, connections, sequence, current
         body = "\n".join(buf).strip()
         if section == "requirements":
             requirements = body
@@ -2025,6 +2509,8 @@ def parse_case_md(text: str) -> dict:
             issue = body
         elif section == "prior":
             prior = body
+        elif section == "webhook":
+            webhook = body
         elif section == "connections":
             connections = diagram_source(body)
         elif section == "sequence":
@@ -2078,6 +2564,8 @@ def parse_case_md(text: str) -> dict:
                 section = "issue"
             elif heading == "Previous issues and fixes":
                 section = "prior"
+            elif heading == "Webhook summary":
+                section = "webhook"
             elif heading == "Devices and connections":
                 section = "connections"
             elif heading == "Normalization":
@@ -2155,7 +2643,7 @@ def parse_case_md(text: str) -> dict:
                     rows = int(token[0])
             tables.append({"file": parts[0] if parts else "", "rows": rows, "note": parts[2] if len(parts) > 2 else ""})
             continue
-        if section in {"requirements", "normalization", "issue", "prior", "connections", "sequence", *point_sections}:
+        if section in {"requirements", "normalization", "issue", "prior", "webhook", "connections", "sequence", *point_sections}:
             buf.append(line)
     close_section()
     finish_current()
@@ -2170,6 +2658,7 @@ def parse_case_md(text: str) -> dict:
         "normalization": normalization,
         "issue": issue,
         "prior": prior,
+        "webhook": webhook,
         "connections": connections,
         "steps": steps,
         "points": [clean_point(item) for item in points],
@@ -2224,6 +2713,37 @@ def steps_to_text(steps) -> str:
     return "\n".join(f"{index}. {line}" for index, line in enumerate(lines, start=1))
 
 
+def steps_from_points(points: list[dict]) -> list[str]:
+    rows = []
+    for point in points:
+        name = " ".join(str(point.get("name") or "").split())
+        confirm = " ".join(str(point.get("fix") or "").split())
+        if not confirm:
+            continue
+        rows.append(f"{name}: {confirm}" if name else confirm)
+    return rows
+
+
+def ensure_steps_from_points():
+    if str(st.session_state.get("steps_text") or "").strip():
+        return
+    points = [point_from_state(index) for index in range(len(st.session_state.get("points") or []))]
+    text = steps_to_text(steps_from_points(points))
+    if not text:
+        return
+    st.session_state.steps_text = text
+    st.session_state.steps = steps_from_text(text)
+    saved = st.session_state.get("saved_case_fields")
+    folder_name = st.session_state.get("open_case_folder", "")
+    path = CASES_DIR / folder_name / "case.md" if folder_name else None
+    file_steps = ""
+    if path is not None and path.is_file():
+        file_steps = steps_to_text(parse_case_md(path.read_text(encoding="utf-8")).get("steps") or [])
+    if isinstance(saved, dict) and not str(saved.get("steps") or "").strip() and file_steps == text:
+        saved["steps"] = text
+        st.session_state.saved_case_fields = saved
+
+
 def current_steps() -> list[str]:
     if "steps_text" in st.session_state:
         return steps_from_text(st.session_state.steps_text)
@@ -2267,6 +2787,7 @@ def case_from_state() -> dict:
         "normalization": st.session_state.get("normalization", ""),
         "issue": st.session_state.get("customer_issue", ""),
         "prior": st.session_state.get("previous_fixes", ""),
+        "webhook": st.session_state.get("webhook_summary", ""),
         "connections": st.session_state.get("connections", ""),
         "steps": current_steps(),
         "points": points,
@@ -2299,6 +2820,7 @@ def saved_fields_from_case(case: dict) -> dict:
         "normalization": str(case.get("normalization", "") or "").strip(),
         "issue": str(case.get("issue", "") or "").strip(),
         "prior": str(case.get("prior", "") or "").strip(),
+        "webhook": str(case.get("webhook", "") or "").strip(),
         "connections": diagram_source(case.get("connections", "")),
         "file_zone": str(case.get("file_zone") or "").strip(),
         "customer_zone": str(case.get("customer_zone") or "").strip(),
@@ -2318,6 +2840,7 @@ def screen_fields() -> dict:
         "normalization": str(st.session_state.get("normalization", "") or "").strip(),
         "issue": str(st.session_state.get("customer_issue", "") or "").strip(),
         "prior": str(st.session_state.get("previous_fixes", "") or "").strip(),
+        "webhook": str(st.session_state.get("webhook_summary", "") or "").strip(),
         "connections": diagram_source(st.session_state.get("connections", "")),
         "file_zone": str(st.session_state.get("file_zone", "") or "").strip(),
         "customer_zone": str(st.session_state.get("customer_zone", "") or "").strip(),
@@ -2329,7 +2852,7 @@ def screen_fields() -> dict:
 def fields_differ(saved: dict | None, current: dict) -> bool:
     if not saved:
         return False
-    for key in ("requirements", "normalization", "issue", "prior", "connections", "file_zone", "customer_zone", "steps"):
+    for key in ("requirements", "normalization", "issue", "prior", "webhook", "connections", "file_zone", "customer_zone", "steps"):
         if saved.get(key, "") != current.get(key, ""):
             return True
     saved_points = saved.get("points") or []
@@ -2352,6 +2875,7 @@ def saved_border_keys(saved: dict | None, current: dict) -> list[str]:
         ("normalization", "normalization"),
         ("issue", "customer_issue"),
         ("prior", "previous_fixes"),
+        ("webhook", "webhook_summary"),
         ("connections", "connections"),
         ("file_zone", "file_zone"),
         ("customer_zone", "customer_zone"),
@@ -2441,6 +2965,7 @@ def write_case_folder(case: dict, cases_dir: Path = CASES_DIR, previous: str = "
         "normalization": case.get("normalization", ""),
         "issue": case.get("issue", ""),
         "prior": case.get("prior", ""),
+        "webhook": case.get("webhook", ""),
         "file_zone": case.get("file_zone", ""),
         "customer_zone": case.get("customer_zone", ""),
         "connections": case.get("connections", ""),
@@ -2508,13 +3033,16 @@ def apply_case_state(case: dict):
     st.session_state.normalization = case.get("normalization", "")
     st.session_state.customer_issue = case.get("issue", "")
     st.session_state.previous_fixes = case.get("prior", "")
+    st.session_state.webhook_summary = case.get("webhook", "")
     st.session_state.connections = diagram_source(case.get("connections", ""))
     st.session_state.file_zone = str(case.get("file_zone") or "")
     st.session_state.customer_zone = str(case.get("customer_zone") or "")
-    steps = [str(item or "") for item in case.get("steps", [])]
+    steps = [str(item or "").strip() for item in case.get("steps", []) if str(item or "").strip()]
     points = [clean_point(item) for item in case.get("points", [])]
-    st.session_state.steps = [text.strip() for text in steps if text.strip()]
-    st.session_state.steps_text = steps_to_text(st.session_state.steps)
+    if not steps:
+        steps = steps_from_points(points)
+    st.session_state.steps = steps
+    st.session_state.steps_text = steps_to_text(steps)
     st.session_state.points = [{} for _ in points]
     st.session_state.case_files = list(case.get("tables", []))
     st.session_state.open_case_folder = case.get("folder", "")
@@ -2675,6 +3203,7 @@ def remember_case_table(df: pd.DataFrame, table_name: str, filtered: bool, note:
         "normalization": case.get("normalization", ""),
         "issue": case["issue"],
         "prior": case.get("prior", ""),
+        "webhook": case.get("webhook", ""),
         "file_zone": case.get("file_zone", ""),
         "customer_zone": case.get("customer_zone", ""),
         "connections": case.get("connections", ""),
@@ -2696,6 +3225,7 @@ def draft_from_state() -> dict:
         "normalization": case.get("normalization", ""),
         "issue": case["issue"],
         "prior": case.get("prior", ""),
+        "webhook": case.get("webhook", ""),
         "connections": case.get("connections", ""),
         "file_zone": case.get("file_zone", ""),
         "customer_zone": case.get("customer_zone", ""),
@@ -2738,6 +3268,7 @@ def open_case_choice(choice: str):
     if choice:
         remember_saved_fields(parsed)
         absorb_case_data(choice)
+        ensure_webhook_summary()
     else:
         st.session_state.saved_case_fields = None
     queue_case_descriptions()
@@ -2800,6 +3331,7 @@ def apply_draft(draft: dict):
             "normalization": str((parsed or {}).get("normalization") or draft.get("normalization") or ""),
             "issue": str(draft.get("issue") or ""),
             "prior": str((parsed or {}).get("prior") or draft.get("prior") or ""),
+            "webhook": str((parsed or {}).get("webhook") or draft.get("webhook") or ""),
             "connections": connections,
             "file_zone": file_zone,
             "customer_zone": customer_zone,
@@ -2814,6 +3346,7 @@ def apply_draft(draft: dict):
     if parsed is not None:
         remember_saved_fields(parsed)
         absorb_case_data(folder)
+        ensure_webhook_summary()
     else:
         st.session_state.saved_case_fields = None
     queue_case_descriptions()
@@ -2900,6 +3433,7 @@ def save_point(index: int, point: dict | None = None):
         "normalization": parsed.get("normalization", ""),
         "issue": parsed.get("issue", ""),
         "prior": parsed.get("prior", ""),
+        "webhook": parsed.get("webhook", ""),
         "connections": parsed.get("connections", ""),
         "steps": parsed.get("steps", []),
         "points": points,
@@ -2977,19 +3511,6 @@ def render_points():
                     height="content",
                     placeholder="File name: one piece of evidence",
                 )
-                with st.container(horizontal=True, vertical_alignment="top"):
-                    spoken_text_area(
-                        "Possible reasons it is not the issue",
-                        key=f"not_issue_{index}",
-                        height="content",
-                        placeholder="One reason per line",
-                    )
-                    spoken_text_area(
-                        "Possible reasons it is the issue",
-                        key=f"causes_{index}",
-                        height="content",
-                        placeholder="One reason per line",
-                    )
                 for field, body in (("functioning", functioning), ("failed", failed)):
                     canonical = evidence_to_text(evidence_lines(body or ""))
                     if (body or "").strip() != canonical:
@@ -3025,7 +3546,6 @@ def render_points():
                     st.rerun()
     if evidence_rewrite:
         st.rerun()
-    show_causes([point_from_state(index) for index in range(len(st.session_state.points))])
 
 
 def hydrate_points():
@@ -3112,16 +3632,19 @@ def render_investigation():
         key="previous_fixes",
         placeholder="Earlier tickets on these subjects, and what was done",
     )
-    show_diagram(
-        "Devices and connections",
-        "connections",
-        "flowchart LR\n  Device --> Server",
-        "Devices and the links between them",
+    spoken_text_area(
+        "Webhook summary",
+        key="webhook_summary",
+        height="content",
+        placeholder="Info sent, response types, and errors",
     )
     case_folder = st.session_state.get("open_case_folder", "")
     if case_folder:
         st.markdown(
-            "<style>.st-key-add_data { background: #e8f1fb; border-radius: 8px; padding: 0.4rem 0.6rem 0.6rem 0.6rem; }</style>",
+            "<style>"
+            ".st-key-add_data, .st-key-evidence_viewer, .st-key-merge_panel "
+            "{ background: #e8f1fb; border-radius: 8px; padding: 0.4rem 0.6rem 0.6rem 0.6rem; }"
+            "</style>",
             unsafe_allow_html=True,
         )
         with st.expander("Add data", key="add_data"):
@@ -3207,11 +3730,34 @@ def render_investigation():
                     ("&nbsp;" * 5).join(html.escape(name) for name in st.session_state.tables),
                     unsafe_allow_html=True,
                 )
+        tables = st.session_state.tables
+        viewer = st.expander("Evidence Table Viewer", key="evidence_viewer", on_change="rerun")
+        if viewer.open:
+            with viewer:
+                if not tables:
+                    st.info("Choose a folder, or paste a path and click Load.")
+                else:
+                    show_evidence_table(tables, list(tables))
+        merge = st.expander("Merge", key="merge_panel", on_change="rerun")
+        if merge.open:
+            with merge:
+                show_merge_tables(tables)
     show_clocks()
-    show_subjects()
     show_gps_map()
-    show_series_chart()
+    series = st.expander("Series", key="series_panel", on_change="rerun")
+    if series.open:
+        with series:
+            show_series_chart()
+    show_subjects()
+    show_diagram(
+        "Devices and connections",
+        "connections",
+        "flowchart LR\n  Device --> Server",
+        "Devices and the links between them",
+        edit=False,
+    )
     render_points()
+    ensure_steps_from_points()
     if "pending_steps_text" in st.session_state:
         st.session_state.steps_text = st.session_state.pop("pending_steps_text")
     elif "steps_text" not in st.session_state:
@@ -3291,183 +3837,6 @@ def main():
         show_latest_reply()
 
     render_investigation()
-
-    st.markdown(
-        '<p style="font-size:1.15rem;font-weight:700;margin:1rem 0 0.4rem 0;">Evidence Table Viewer</p>',
-        unsafe_allow_html=True,
-    )
-    tables = st.session_state.tables
-    if not tables:
-        st.info("Choose a folder, or paste a path and click Load.")
-        sync_case_draft(final=True)
-        return
-
-    names = list(tables)
-    catalog = read_catalog()
-    if "pending_view" in st.session_state:
-        st.session_state.view_name = st.session_state.pop("pending_view")
-    if st.session_state.get("view_name") not in names:
-        st.session_state.view_name = names[0]
-    selected = st.selectbox("Table", names, key="view_name", width=240)
-    current = tables[selected]
-    noted_path = st.session_state.table_paths.get(selected) or catalog.get(selected, {}).get("path", "")
-    if noted_path:
-        st.caption(noted_path)
-    description = str(catalog.get(selected, {}).get("description") or "").strip()
-    if description:
-        prose, control = st.columns([3, 1], vertical_alignment="top")
-        with prose.container(key="table_description_text"):
-            st.markdown(description)
-        with control:
-            listen(
-                text=description.replace("`", ""),
-                highlight="table_description_text",
-                key="listen_table_description",
-            )
-    pandas_shape = (len(current), len(current.columns))
-    source = Path(st.session_state.table_paths.get(selected, ""))
-    case_dir = open_case_dir()
-    merged_dir = (case_dir / "merged").resolve() if case_dir is not None else None
-    merged_file = source.is_file() and merged_dir is not None and source.parent.resolve() == merged_dir
-    if source.is_file() and not merged_file:
-        try:
-            stdlib = stdlib_shape(source)
-        except Exception as exc:
-            st.write(f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns")
-            st.error(f"stdlib count failed: {exc}")
-        else:
-            if pandas_shape == stdlib:
-                st.markdown(
-                    f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns :green[match]"
-                )
-            else:
-                st.write(
-                    f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns"
-                )
-                st.write(f"stdlib {stdlib[0]} rows, {stdlib[1]} columns differ")
-    else:
-        st.write(f"pandas {pandas_shape[0]} rows, {pandas_shape[1]} columns")
-    columns = list(current.columns)
-    st.session_state.setdefault("filter_count", 1)
-    if "pending_filter_rows" in st.session_state:
-        assign_filter_rows(st.session_state.pop("pending_filter_rows"), columns)
-    if st.session_state.get("filter_for_table") != selected:
-        st.session_state.filter_for_table = selected
-        st.session_state.applied_filters = None
-        st.session_state.applied_filter_table = ""
-        for index in range(int(st.session_state.filter_count)):
-            column_key = f"filter_column_{index}"
-            if st.session_state.get(column_key) not in columns and columns:
-                st.session_state[column_key] = columns[0]
-    for index in range(int(st.session_state.filter_count)):
-        filter_row = st.container(horizontal=True, vertical_alignment="bottom")
-        if index:
-            filter_row.segmented_control(
-                "Match",
-                ["and", "or"],
-                default="and",
-                key=f"filter_join_{index}",
-            )
-        filter_row.selectbox("Filter column", columns, key=f"filter_column_{index}")
-        filter_row.text_input("Contains", key=f"filter_text_{index}")
-        if index and filter_row.button("Remove", key=f"remove_filter_{index}"):
-            rows = read_filter_rows()
-            del rows[index]
-            st.session_state.pending_filter_rows = rows
-            st.rerun()
-    applied = st.session_state.get("applied_filters")
-    filter_active = bool(applied) and st.session_state.get("applied_filter_table") == selected
-    filter_actions = st.container(horizontal=True, vertical_alignment="bottom")
-    if filter_actions.button("Add filter"):
-        rows = read_filter_rows()
-        rows.append({"join": "and", "column": columns[0] if columns else "", "text": ""})
-        st.session_state.pending_filter_rows = rows
-        st.rerun()
-    if filter_actions.button(
-        "Apply filter",
-        type="primary" if filter_active else "secondary",
-    ):
-        rows = read_filter_rows()
-        message = filters_ready(rows, columns)
-        if message:
-            st.error(message)
-        else:
-            st.session_state.applied_filters = rows
-            st.session_state.applied_filter_table = selected
-            st.rerun()
-    if filter_actions.button("Clear filter"):
-        st.session_state.applied_filters = None
-        st.session_state.applied_filter_table = ""
-        st.rerun()
-    shown = filtered_frame(current, applied) if filter_active else current
-    entire_col, filtered_col = st.columns(2)
-    if entire_col.button("Add entire table"):
-        remember_case_table(current, selected, filtered=False, note="entire")
-    if filtered_col.button("Add filtered table"):
-        if not filter_active:
-            st.error("Apply the filter first.")
-        else:
-            remember_case_table(shown, selected, filtered=True, note=filter_note(applied))
-    st.caption(f"Showing {len(shown)} of {len(current)} rows")
-    source = subject_source()
-    view = with_clocks(shown, st.session_state.get("file_zone", ""), st.session_state.get("customer_zone", ""))
-    view = with_subjects(view, subject_index(source[1]) if source else {})
-    st.dataframe(view, hide_index=True, alt="Evidence rows")
-    st.download_button(
-        "Download xlsx",
-        data=to_xlsx_bytes(current),
-        file_name=f"{safe_filename(selected)}.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    )
-
-    st.html(
-        """
-        <style>
-        .st-key-open_merge button {
-            background: #e8f1fb;
-            border-color: #90caf9;
-        }
-        </style>
-        """
-    )
-    merge_open = bool(st.session_state.get("show_merge"))
-    if st.button(
-        "Merge",
-        key="open_merge",
-        icon=":material/expand_less:" if merge_open else ":material/expand_more:",
-        icon_position="right",
-    ):
-        st.session_state.show_merge = not merge_open
-        st.rerun()
-    if merge_open:
-        st.subheader("Merge")
-        left_name = st.selectbox("Left table", names, key="left_name")
-        right_name = st.selectbox("Right table", names, key="right_name")
-        common = sorted(set(tables[left_name].columns) & set(tables[right_name].columns))
-        if "match_on" in st.session_state:
-            st.session_state.match_on = [c for c in st.session_state.match_on if c in common]
-        keys = st.multiselect("Match on", common, key="match_on")
-        how = st.selectbox("Join", ["left", "inner", "outer"])
-        result_name = st.text_input("Save as", value="merged")
-        if st.button("Apply Merge", key="run_merge", type="primary"):
-            if not keys:
-                st.error("Pick at least one column to match on.")
-            elif not result_name.strip():
-                st.error("Name the new table.")
-            elif open_case_dir() is None:
-                st.error("Save the case first.")
-            else:
-                merged = merge_tables(tables[left_name], tables[right_name], keys, how)
-                name = result_name.strip()
-                saved = save_merged_table(name, merged)
-                if saved is None:
-                    st.error("Save the case first.")
-                else:
-                    st.session_state.tables[name] = merged
-                    st.session_state.table_paths[name] = str(saved.resolve())
-                    st.session_state.pending_view = name
-                    st.rerun()
-
     sync_case_draft(final=True)
 
 
