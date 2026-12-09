@@ -97,11 +97,13 @@ export default function (component) {
   }
 
   const pointStatus = (index) => {
-    const root = document.querySelector(".st-key-status_" + index)
+    const root = document.querySelector(".st-key-status_row_" + index)
     if (!root) return null
-    const selected = root.querySelector("[data-selected]")
+    const selected = root.querySelector("[data-testid='stBaseButton-primary']")
     if (!selected) return "Unknown"
-    return (selected.textContent || "Unknown").replace(/\s+/g, " ").trim()
+    const text = (selected.textContent || "").replace(/\s+/g, " ").trim()
+    const match = text.match(/Functioning|Changed|Failed|Unknown/)
+    return match ? match[0] : "Unknown"
   }
 
   const checkboxOn = (key) => {
@@ -114,11 +116,12 @@ export default function (component) {
 
   const readPoints = () => readIndexed(
     (index) => control("point_name_" + index) || control("functioning_" + index) || control("failed_" + index)
-      || document.querySelector(".st-key-status_" + index),
+      || document.querySelector(".st-key-status_row_" + index),
     (index) => {
       const name = control("point_name_" + index)
       const hops = control("hops_" + index)
       const definition = control("definition_" + index)
+      const priorHop = control("prior_hop_" + index)
       const functioning = control("functioning_" + index)
       const failed = control("failed_" + index)
       const notIssue = control("not_issue_" + index)
@@ -130,6 +133,7 @@ export default function (component) {
         name: name ? name.value : "",
         hops: hops ? hops.value : null,
         definition: definition ? definition.value : null,
+        prior_hop: priorHop ? priorHop.value : null,
         functioning: functioning ? functioning.value : "",
         failed: failed ? failed.value : "",
         not_issue: notIssue ? notIssue.value : null,
@@ -157,6 +161,7 @@ export default function (component) {
       name: point.name,
       hops: keep(point.hops, prior.hops),
       definition: keep(point.definition, prior.definition),
+      prior_hop: keep(point.prior_hop, prior.prior_hop),
       functioning: point.functioning,
       failed: point.failed,
       not_issue: keep(point.not_issue, prior.not_issue),
@@ -214,7 +219,7 @@ export default function (component) {
   }
 
   window.__caseDraftSend = setTriggerValue
-    if (window.__caseDraftListenerVersion !== 20) {
+    if (window.__caseDraftListenerVersion !== 21) {
     if (window.__caseDraftOnEdit) {
       document.removeEventListener("input", window.__caseDraftOnEdit, true)
       document.removeEventListener("change", window.__caseDraftOnEdit, true)
@@ -223,14 +228,14 @@ export default function (component) {
     if (window.__caseDraftOnSave) {
       document.removeEventListener("click", window.__caseDraftOnSave, true)
     }
-    window.__caseDraftListenerVersion = 20
+    window.__caseDraftListenerVersion = 21
     window.__caseDraftOnEdit = (event) => {
       const key = fieldKey(event.target)
       if (
         key === "case_name" || key === "customer_issue" || key === "requirements" || key === "connections" || key === "steps_text"
         || key === "file_zone" || key === "customer_zone" || key === "normalization" || key === "previous_fixes"
         || key === "webhook_summary"
-        || /^(point_name|hops|definition|functioning|failed|not_issue|peer|peer_same|status|sequence|causes|fix)_\d+$/.test(key)
+        || /^(point_name|hops|definition|prior_hop|functioning|failed|not_issue|peer|peer_same|status|sequence|causes|fix)_\d+$/.test(key)
       ) {
         writeFromDom()
       }
@@ -1712,6 +1717,12 @@ POINT_STATUS = {
     "failed": "Failed",
     "unknown": "Unknown",
 }
+STATUS_HELP = {
+    "Functioning": "This hop worked during the time this case covers, and Evidence it is functioning has an observation. With no observation the point stays Unknown.",
+    "Changed": "This hop worked, and then what it did was different. Stopping is one kind of difference. It may also have kept going in a different way.",
+    "Failed": "This hop did not work.",
+    "Unknown": "No status is chosen yet. Choosing Functioning without an observation in Evidence it is functioning also leaves the point Unknown.",
+}
 ALIAS_GROUPS = {
     "unit": ("unit_id", "unit", "vehicle_id", "vehicle"),
     "plate": ("plate", "license_plate", "licence_plate", "registration"),
@@ -1730,6 +1741,7 @@ def empty_point() -> dict:
         "name": "",
         "hops": "",
         "definition": "",
+        "prior_hop": "",
         "functioning": "",
         "failed": "",
         "not_issue": "",
@@ -1758,6 +1770,7 @@ def clean_point(item: dict) -> dict:
             "name": str(item.get("name") or item.get("text") or ""),
             "hops": str(hops or ""),
             "definition": str(item.get("definition") or ""),
+            "prior_hop": str(item.get("prior_hop") or ""),
             "functioning": evidence_to_text(
                 evidence_lines(item.get("functioning") if item.get("functioning") is not None else item.get("proves") or "")
             ),
@@ -1877,7 +1890,7 @@ def cause_report(points: list[dict]) -> list[dict]:
         if status not in {"Changed", "Failed"}:
             continue
         title = str(point.get("name") or "").strip() or "This point"
-        if point.get("peer_same"):
+        if not evidence_lines(point.get("peer", "")):
             notes.append({"kind": "peer", "name": title})
             continue
         hops = hop_lines(point.get("hops", ""))
@@ -1936,10 +1949,10 @@ def conclusion_items(points: list[dict]) -> list[dict]:
         elif note["kind"] == "peer":
             if has_theory:
                 title = f"Not this theory: {note['name']}."
-                body = "The same failure is on a peer that is fine."
+                body = "A peer has not succeeded at this hop."
                 items.append({"widget": "info", "title": title, "body": body, "speech": f"{title} {body}"})
             else:
-                body = f"{note['name']} has the same failure on a peer that is fine."
+                body = f"A peer has not succeeded at {note['name']}."
                 items.append({"widget": "info", "body": body, "speech": body})
         elif note["kind"] == "unnamed":
             body = f"Name the hops that feed {note['name']} before it can be a theory."
@@ -2420,6 +2433,10 @@ def render_case_md(case: dict) -> str:
                 "",
                 row["hops"].strip(),
                 "",
+                f"## Previous updates {index}",
+                "",
+                row["prior_hop"].strip(),
+                "",
                 f"## Functioning {index}",
                 "",
                 row["functioning"].strip(),
@@ -2473,8 +2490,8 @@ def parse_case_md(text: str) -> dict:
     buf: list[str] = []
     point_sections = {
         "point",
-        "hops",
         "definition",
+        "prior_hop",
         "functioning",
         "failed",
         "not_issue",
@@ -2521,6 +2538,8 @@ def parse_case_md(text: str) -> dict:
             current["hops"] = body
         elif section == "definition" and current is not None:
             current["definition"] = body
+        elif section == "prior_hop" and current is not None:
+            current["prior_hop"] = body
         elif section == "functioning" and current is not None:
             current["functioning"] = body
         elif section == "failed" and current is not None:
@@ -2585,6 +2604,8 @@ def parse_case_md(text: str) -> dict:
                 current["_kind"] = "point"
             elif heading.startswith("Hops "):
                 section = "hops"
+            elif heading.startswith("Previous updates "):
+                section = "prior_hop"
             elif heading.startswith("Definition "):
                 section = "definition"
             elif heading.startswith("Functioning "):
@@ -2760,6 +2781,7 @@ def point_from_state(index: int) -> dict:
             "name": st.session_state.get(f"point_name_{index}", ""),
             "hops": st.session_state.get(f"hops_{index}", ""),
             "definition": st.session_state.get(f"definition_{index}", ""),
+            "prior_hop": st.session_state.get(f"prior_hop_{index}", ""),
             "functioning": st.session_state.get(f"functioning_{index}", ""),
             "failed": st.session_state.get(f"failed_{index}", ""),
             "not_issue": st.session_state.get(f"not_issue_{index}", ""),
@@ -2801,6 +2823,7 @@ def comparable_point(point: dict) -> dict:
         "name": row["name"].strip(),
         "hops": row["hops"].strip(),
         "definition": row["definition"].strip(),
+        "prior_hop": row["prior_hop"].strip(),
         "functioning": row["functioning"].strip(),
         "failed": row["failed"].strip(),
         "not_issue": row["not_issue"].strip(),
@@ -2860,7 +2883,7 @@ def fields_differ(saved: dict | None, current: dict) -> bool:
     if len(saved_points) != len(current_points):
         return True
     for saved_row, current_row in zip(saved_points, current_points):
-        for key in ("name", "hops", "definition", "functioning", "failed", "not_issue", "peer", "peer_same", "status", "sequence", "causes", "fix"):
+        for key in ("name", "hops", "definition", "prior_hop", "functioning", "failed", "not_issue", "peer", "peer_same", "status", "sequence", "causes", "fix"):
             if saved_row.get(key, "") != current_row.get(key, ""):
                 return True
     return False
@@ -2892,6 +2915,7 @@ def saved_border_keys(saved: dict | None, current: dict) -> list[str]:
             ("name", "point_name"),
             ("hops", "hops"),
             ("definition", "definition"),
+            ("prior_hop", "prior_hop"),
             ("functioning", "functioning"),
             ("failed", "failed"),
             ("not_issue", "not_issue"),
@@ -2991,6 +3015,7 @@ def write_point_widgets(index: int, row: dict):
     st.session_state[f"point_name_{index}"] = row["name"]
     st.session_state[f"hops_{index}"] = row["hops"]
     st.session_state[f"definition_{index}"] = row["definition"]
+    st.session_state[f"prior_hop_{index}"] = row["prior_hop"]
     st.session_state[f"functioning_{index}"] = row["functioning"]
     st.session_state[f"failed_{index}"] = row["failed"]
     st.session_state[f"not_issue_{index}"] = row["not_issue"]
@@ -3010,6 +3035,7 @@ def remove_point(index: int):
             "point_name",
             "hops",
             "definition",
+            "prior_hop",
             "functioning",
             "failed",
             "not_issue",
@@ -3057,6 +3083,7 @@ def apply_case_state(case: dict):
             "point_name",
             "hops",
             "definition",
+            "prior_hop",
             "functioning",
             "failed",
             "not_issue",
@@ -3409,6 +3436,7 @@ def save_point(index: int, point: dict | None = None):
             "name": picked("name", f"point_name_{index}"),
             "hops": picked("hops", f"hops_{index}"),
             "definition": picked("definition", f"definition_{index}"),
+            "prior_hop": picked("prior_hop", f"prior_hop_{index}"),
             "functioning": picked("functioning", f"functioning_{index}"),
             "failed": picked("failed", f"failed_{index}"),
             "not_issue": picked("not_issue", f"not_issue_{index}"),
@@ -3458,12 +3486,31 @@ def backfill_definitions():
     st.session_state.definitions_ready = True
 
 
+def show_status(index: int) -> str:
+    current = st.session_state.get(f"status_{index}") or "Unknown"
+    if current not in STATUS_HELP:
+        current = "Unknown"
+        st.session_state[f"status_{index}"] = current
+    st.caption("Status")
+    row = st.container(horizontal=True, key=f"status_row_{index}")
+    for label, tip in STATUS_HELP.items():
+        if row.button(
+            label,
+            key=f"status_choice_{label}_{index}",
+            type="primary" if label == current else "secondary",
+            help=tip,
+        ):
+            st.session_state[f"status_{index}"] = label
+            st.rerun()
+    return current
+
+
 def render_points():
     backfill_definitions()
     st.markdown("**Points of failure**")
     st.caption(
         "Order points along the path. Under hops, put one point name per line. "
-        "A changed or failed point is the cause when those hops are functioning and a peer that is fine does not show the same failure."
+        "A changed or failed point is the cause when those hops are functioning and a peer succeeded at this hop."
     )
     if "pending_remove_point" in st.session_state:
         remove_point(st.session_state.pop("pending_remove_point"))
@@ -3499,6 +3546,12 @@ def render_points():
                     height="content",
                     placeholder="One point name per line",
                 )
+                spoken_text_area(
+                    "Previous updates and fixes",
+                    key=f"prior_hop_{index}",
+                    height="content",
+                    placeholder="Earlier work on this hop",
+                )
                 functioning = spoken_text_area(
                     "Evidence it is functioning",
                     key=f"functioning_{index}",
@@ -3516,20 +3569,13 @@ def render_points():
                     if (body or "").strip() != canonical:
                         st.session_state[f"pending_{field}_{index}"] = canonical
                         evidence_rewrite = True
-                spoken_text_area("Peer that is fine", key=f"peer_{index}")
-                st.checkbox("Same failure on a peer that is fine", key=f"peer_same_{index}")
-                status = st.segmented_control(
-                    "Status",
-                    ["Functioning", "Changed", "Failed", "Unknown"],
-                    key=f"status_{index}",
-                    required=True,
-                )
-                shown = status or "Unknown"
+                spoken_text_area("Peer that succeeded", key=f"peer_{index}")
+                shown = show_status(index)
                 if shown == "Functioning" and not evidence_lines(functioning or ""):
                     shown = "Unknown"
                     st.caption("Functioning needs evidence. This point stays unknown.")
                 if shown == "Functioning":
-                    st.caption("This point is functioning for the window, so it has no sequence.")
+                    st.caption("This hop worked during the time this case covers, so it has no sequence.")
                 else:
                     show_diagram(
                         "Sequence of events",
