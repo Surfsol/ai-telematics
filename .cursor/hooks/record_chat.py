@@ -1,4 +1,4 @@
-"""Append each Cursor request and reply to the chats log.
+"""Append each Cursor request and reply to chats/challenge-chats.md.
 
 The latest assistant reply also replaces cases/chat-responses.md.
 A write failure must not block the chat.
@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CHATS = ROOT / "chats" / "cursor-chats.md"
+CHATS = ROOT / "chats" / "challenge-chats.md"
 LATEST = ROOT / "cases" / "chat-responses.md"
 
 

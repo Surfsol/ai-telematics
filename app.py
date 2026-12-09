@@ -2491,6 +2491,7 @@ def parse_case_md(text: str) -> dict:
     point_sections = {
         "point",
         "definition",
+        "hops",
         "prior_hop",
         "functioning",
         "failed",
