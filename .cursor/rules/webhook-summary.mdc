@@ -1,0 +1,19 @@
+---
+description: Fill an empty webhook summary from webhook files only
+globs: cases/**/case.md
+alwaysApply: false
+---
+
+# Webhook summary
+
+When writing Webhook summary:
+
+- Fill it only when the field is empty. Leave a saved summary as written.
+- Use files whose names contain "webhook". Write three parts: info sent, response types, and errors.
+- A config rule with no time, such as "HTTP 202 is treated as a successful delivery," is a response type. It is not an error, and it does not make the webhook the cause.
+
+```text
+Good: Response types. HTTP 202 is treated as a successful delivery.
+Bad: Errors. HTTP 202 means the webhook is the cause.
+Bad: Replace a saved webhook summary with a new one.
+```

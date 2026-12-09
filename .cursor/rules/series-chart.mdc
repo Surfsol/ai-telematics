@@ -1,0 +1,18 @@
+---
+description: Treat a series chart as evidence only when the value changes over time
+globs: cases/**/case.md
+alwaysApply: false
+---
+
+# Series chart
+
+When writing a finding from a series chart:
+
+- Use the chart only for a value that changes over time for one subject, such as speed or satellite count.
+- An HTTP status, an attempt count, and a column that never changes are not evidence from the chart.
+
+```text
+Good: 05_gps_positions.csv: NS-214 speed goes from 0 to 41 km/h, then 38 km/h.
+Bad: The webhook chart shows the cause because http_status is 500.
+Bad: reporting_interval_seconds is 60 on every row, so the device is failed.
+```
